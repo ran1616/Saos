@@ -1,0 +1,41 @@
+# ==============================================================================
+# OnePlus 7 Pro (guacamole) Sailfish OS Porting - Git Ignore & Privacy Redlines
+# 严重警告：本仓库若设为 Public 以白嫖 GitHub Actions 免费算力，
+# 绝对禁止将真机校准/射频分区备份 (persist / modemst / fsg / param) 提交至 Git！
+# ==============================================================================
+
+# 1. 真机敏感分区备份（含 IMEI、Wi-Fi/BT MAC 及 Goodix 指纹光学出厂校准）
+backups/
+*.img
+!sparse/**/*.img
+
+# 2. 本地克隆的对标开源参考仓库
+references/
+
+# 3. 本地调试日志与固件抓包
+logs/
+*.log
+
+# 4. 云端下载产物与本地编译缓存
+downloads/
+out/
+ccache/
+.ccache/
+tmp/
+
+# 5. 归档镜像与大型压缩包
+*.zip
+*.tar.bz2
+*.tar.gz
+*.tar.xz
+*.tar.zst
+*.tar.7z
+*.iso
+
+# 6. 系统与编辑器临时文件
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/

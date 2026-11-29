@@ -1,0 +1,135 @@
+name: "01 - Kernel Check & Build (Fast Loop)"
+
+on:
+  push:
+    branches:
+      - "build/kernel"
+  workflow_dispatch:
+    inputs:
+      kernel_branch:
+        description: "LineageOS kernel branch"
+        required: true
+        default: "lineage-18.1"
+      defconfig:
+        description: "Kernel defconfig relative to arch/arm64/configs/"
+        required: true
+        default: "vendor/sm8150-perf_defconfig"
+
+permissions:
+  contents: write
+
+jobs:
+  kernel-build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      K_BRANCH: ${{ inputs.kernel_branch || 'lineage-18.1' }}
+      K_DEFCONFIG: ${{ inputs.defconfig || 'vendor/sm8150-perf_defconfig' }}
+
+    steps:
+      - name: Checkout Porting Workspace
+        uses: actions/checkout@v4
+
+      - name: Install Kernel Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential ccache curl flex git kmod \
+            libelf-dev libssl-dev lz4 python3 python-is-python3 \
+            u-boot-tools device-tree-compiler zstd
+
+      - name: Shallow Clone Kernel, mer-kernel-check & Toolchains
+        run: |
+          mkdir -p /tmp/kbuild && cd /tmp/kbuild
+          git clone --depth=1 -b "$K_BRANCH" \
+            https://github.com/LineageOS/android_kernel_oneplus_sm8150.git kernel
+          git clone --depth=1 https://github.com/mer-hybris/mer-kernel-check.git mer-kernel-check
+
+          # 浅克隆 LineageOS 预编译 aarch64/arm GCC 与 Clang
+          git clone --depth=1 -b "$K_BRANCH" \
+            https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git gcc64
+          git clone --depth=1 -b "$K_BRANCH" \
+            https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git gcc32
+          git clone --depth=1 https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 clang-repo || true
+
+      - name: Apply patches/kernel/*.patch
+        run: |
+          cd /tmp/kbuild/kernel
+          if ls "$GITHUB_WORKSPACE/patches/kernel/"*.patch >/dev/null 2>&1; then
+            for p in "$GITHUB_WORKSPACE/patches/kernel/"*.patch; do
+              echo "Applying $p..."
+              git apply "$p"
+            done
+          else
+            echo "No kernel patches in patches/kernel/, skipping."
+          fi
+
+      - name: Verify Kernel Config via mer_verify_kernel_config
+        id: kcheck
+        continue-on-error: true
+        run: |
+          cd /tmp/kbuild
+          ./mer-kernel-check/mer_verify_kernel_config \
+            "kernel/arch/arm64/configs/$K_DEFCONFIG" \
+            2>&1 | tee "$GITHUB_WORKSPACE/mer_kernel_check.log"
+
+      - name: Compile SM8150 Kernel & Modules
+        run: |
+          cd /tmp/kbuild/kernel
+          mkdir -p out_kernel
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export PATH="/tmp/kbuild/gcc64/bin:/tmp/kbuild/gcc32/bin:$PATH"
+          if [ -d /tmp/kbuild/clang-repo/clang-r383902/bin ]; then
+            export PATH="/tmp/kbuild/clang-repo/clang-r383902/bin:$PATH"
+            CC_ARGS="CC=clang CLANG_TRIPLE=aarch64-linux-gnu-"
+          else
+            CC_ARGS=""
+          fi
+
+          make O=out_kernel ARCH=arm64 "$K_DEFCONFIG"
+          make -j"$(nproc)" O=out_kernel ARCH=arm64 \
+            $CC_ARGS \
+            CROSS_COMPILE=aarch64-linux-android- \
+            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            Image.gz-dtb dtbo.img modules 2>&1 | tee "$GITHUB_WORKSPACE/kernel_build.log" || \
+          make -j"$(nproc)" O=out_kernel ARCH=arm64 \
+            $CC_ARGS \
+            CROSS_COMPILE=aarch64-linux-android- \
+            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            Image.gz-dtb modules 2>&1 | tee -a "$GITHUB_WORKSPACE/kernel_build.log"
+
+          mkdir -p "$GITHUB_WORKSPACE/kernel_out/modules"
+          cp out_kernel/arch/arm64/boot/Image* "$GITHUB_WORKSPACE/kernel_out/" || true
+          find out_kernel -name "*.ko" -exec cp {} "$GITHUB_WORKSPACE/kernel_out/modules/" \;
+          tar -czf "$GITHUB_WORKSPACE/guacamole-kernel-out.tar.gz" -C "$GITHUB_WORKSPACE" kernel_out
+
+      - name: Upload Kernel Artifacts & Check Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guacamole-kernel-artifacts
+          path: |
+            kernel_out/
+            mer_kernel_check.log
+            kernel_build.log
+          retention-days: 14
+
+      - name: Publish Logs & Kernel Output to Public Release (ci-kernel-latest)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="ci-kernel-latest"
+          FILES=()
+          for f in "$GITHUB_WORKSPACE/mer_kernel_check.log" "$GITHUB_WORKSPACE/kernel_build.log" "$GITHUB_WORKSPACE/guacamole-kernel-out.tar.gz"; do
+            [ -f "$f" ] && FILES+=("$f")
+          done
+          [ "${#FILES[@]}" -eq 0 ] && exit 0
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+          else
+            gh release create "$TAG" "${FILES[@]}" \
+              --title "Guacamole Kernel CI Latest" \
+              --notes "Latest kernel config check, build logs, and compiled Image/modules (supports pure-SSH trigger on branch build/kernel)."
+          fi

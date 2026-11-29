@@ -1,0 +1,182 @@
+name: "02 - Hybris HAL Base Builder (Run Once -> GitHub Releases)"
+
+on:
+  push:
+    branches:
+      - "build/hal-base"
+  workflow_dispatch:
+    inputs:
+      hybris_branch:
+        description: "mer-hybris manifest branch"
+        required: true
+        default: "hybris-18.1"
+      release_tag:
+        description: "GitHub Release tag to publish HAL base archive"
+        required: true
+        default: "hal-base-hybris-18.1"
+      use_slimming_manifest:
+        description: "Apply manifests/slimming-hybris-18.1.xml to save ~25-30GB"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-hybris-hal:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    env:
+      HYBRIS_BRANCH: ${{ inputs.hybris_branch || 'hybris-18.1' }}
+      HAL_RELEASE_TAG: ${{ inputs.release_tag || 'hal-base-hybris-18.1' }}
+      USE_SLIMMING: ${{ inputs.use_slimming_manifest != false && 'true' || 'false' }}
+
+    steps:
+      - name: Checkout Porting Workspace
+        uses: actions/checkout@v4
+
+      - name: Reclaim Runner Disk Space & Configure 8GB Swap
+        run: |
+          echo "=== Disk before cleanup ==="
+          df -h
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache \
+            /usr/share/swift \
+            /usr/local/share/powershell \
+            /usr/local/.ghcup
+          sudo docker system prune -af --volumes || true
+          sudo apt-get clean
+
+          SWAP_TARGET="/mnt/swapfile"
+          [ -d /mnt ] || SWAP_TARGET="/swapfile"
+          sudo fallocate -l 8G "$SWAP_TARGET"
+          sudo chmod 600 "$SWAP_TARGET"
+          sudo mkswap "$SWAP_TARGET"
+          sudo swapon "$SWAP_TARGET"
+
+          echo "=== Disk & Memory after cleanup ==="
+          df -h
+          free -h
+
+      - name: Prepare Workspace on Largest Partition (/mnt/habuild)
+        run: |
+          sudo mkdir -p /mnt/habuild/android /mnt/habuild/ccache /mnt/habuild/out_release
+          sudo chown -R "$USER:$USER" /mnt/habuild
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: /mnt/habuild/ccache
+          key: hybris-hal-${{ env.HYBRIS_BRANCH }}-${{ hashFiles('manifests/**', 'patches/**') }}
+          restore-keys: |
+            hybris-hal-${{ env.HYBRIS_BRANCH }}-
+
+      - name: Install Host Repo & Container Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl git python3 python-is-python3 zstd pigz
+          sudo curl -sL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod +x /usr/local/bin/repo
+
+      - name: Repo Init & Shallow Sync (No --fetch-submodules!)
+        run: |
+          cd /mnt/habuild/android
+          git config --global user.name "GitHub Actions Porter"
+          git config --global user.email "actions@users.noreply.github.com"
+          git config --global color.ui false
+
+          repo init -u https://github.com/mer-hybris/android.git -b "$HYBRIS_BRANCH" --depth=1
+          mkdir -p .repo/local_manifests
+          cp "$GITHUB_WORKSPACE/manifests/guacamole.xml" .repo/local_manifests/guacamole.xml
+
+          if [ "$USE_SLIMMING" = "true" ] && [ -f "$GITHUB_WORKSPACE/manifests/slimming-hybris-18.1.xml" ]; then
+            cp "$GITHUB_WORKSPACE/manifests/slimming-hybris-18.1.xml" .repo/local_manifests/slimming.xml
+          fi
+
+          # 警告：hybris-18.1+ 严禁使用 --fetch-submodules！
+          repo sync -c --no-clone-bundle --optimized-fetch --prune -j4 2>&1 | tee /mnt/habuild/out_release/repo_sync.log
+          df -h
+
+      - name: Apply Guacamole Patches (kernel / device / hybris)
+        run: |
+          apply_dir() {
+            TARGET_DIR="$1"
+            PATCH_DIR="$2"
+            if [ -d "$TARGET_DIR" ] && ls "$PATCH_DIR"/*.patch >/dev/null 2>&1; then
+              cd "$TARGET_DIR"
+              for p in "$PATCH_DIR"/*.patch; do
+                echo "Applying $p to $TARGET_DIR"
+                git apply "$p"
+              done
+            fi
+          }
+          apply_dir "/mnt/habuild/android/kernel/oneplus/sm8150" "$GITHUB_WORKSPACE/patches/kernel"
+          apply_dir "/mnt/habuild/android/device/oneplus/sm8150-common" "$GITHUB_WORKSPACE/patches/device"
+          apply_dir "/mnt/habuild/android/hybris/hybris-boot" "$GITHUB_WORKSPACE/patches/hybris"
+
+      - name: Build hybris-hal & droidmedia inside Ubuntu 20.04 HABUILD Container
+        run: |
+          docker run --rm \
+            -v /mnt/habuild/android:/android \
+            -v /mnt/habuild/ccache:/ccache \
+            -e USE_CCACHE=1 \
+            -e CCACHE_DIR=/ccache \
+            -e LC_ALL=C \
+            ubuntu:20.04 bash -c '
+              set -euo pipefail
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update && apt-get install -y \
+                bc bison build-essential ccache curl flex g++-multilib gcc-multilib git \
+                gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev \
+                liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libxml2 \
+                libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip \
+                zlib1g-dev python3 python-is-python3 openjdk-11-jdk sudo kmod cpio
+
+              cd /android
+              source build/envsetup.sh
+              lunch lineage_guacamole-userdebug
+              make -j"$(nproc)" hybris-hal droidmedia
+            ' 2>&1 | tee /mnt/habuild/out_release/hybris_hal_build.log
+
+      - name: Package HAL Base Archive for Phase 5/6
+        run: |
+          cd /mnt/habuild/android
+          tar -I "zstd -T0 -6" -cf /mnt/habuild/out_release/guacamole-hybris-hal-base.tar.zst \
+            out/target/product/guacamole/hybris-boot.img \
+            out/target/product/guacamole/dtbo.img \
+            out/target/product/guacamole/system \
+            out/target/product/guacamole/vendor \
+            out/target/product/guacamole/obj/PACKAGING/hybris_hal* 2>/dev/null || \
+          tar -I "zstd -T0 -6" -cf /mnt/habuild/out_release/guacamole-hybris-hal-base.tar.zst \
+            out/target/product/guacamole/hybris-boot.img \
+            out/target/product/guacamole/system \
+            out/target/product/guacamole/vendor
+
+          cp out/target/product/guacamole/hybris-boot.img /mnt/habuild/out_release/
+          ls -lh /mnt/habuild/out_release/
+
+      - name: Publish HAL Base & Build Logs to Public Release
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="$HAL_RELEASE_TAG"
+          FILES=()
+          for f in \
+            /mnt/habuild/out_release/guacamole-hybris-hal-base.tar.zst \
+            /mnt/habuild/out_release/hybris-boot.img \
+            /mnt/habuild/out_release/hybris_hal_build.log \
+            /mnt/habuild/out_release/repo_sync.log; do
+            [ -f "$f" ] && FILES+=("$f")
+          done
+          [ "${#FILES[@]}" -eq 0 ] && exit 0
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+          else
+            gh release create "$TAG" "${FILES[@]}" \
+              --title "Guacamole Hybris HAL Base ($TAG)" \
+              --notes "Automated Phase 4 hybris-hal + droidmedia build artifact and logs (supports pure-SSH trigger on branch build/hal-base)."
+          fi

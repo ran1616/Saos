@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Soong-Safe Slimming Manifest for GitHub Actions Free Runner (ubuntu-22.04)
+  作用：在仅约 70GB 极限可用空间的托管 Runner 上安全剔除 Linux hybris-hal 编译完全无用的巨型仓库。
+  AI 注意事项：
+  1. 若后续 repo sync 报 "remove-project element specifies non-existent project"，
+     说明上游 hybris-18.1 清单未包含该项目或名称略有不同，请先查看 .repo/manifest.xml 核对精确 name 后删改对应行。
+  2. 严禁剔除任何被 Android.bp / Soong 静态引用但没有源码替代品的公共库，本清单优先剔除 darwin-x86 跨平台预编译包、CTS 测试集与冗余文档/示例。
+-->
+<manifest>
+  <!-- 1. macOS (darwin-x86) 宿主工具链在 Linux Runner 上完全无用，体积极大 -->
+  <remove-project name="platform/prebuilts/clang/host/darwin-x86" />
+  <remove-project name="platform/prebuilts/gcc/darwin-x86/aarch64/aarch64-linux-android-4.9" />
+  <remove-project name="platform/prebuilts/gcc/darwin-x86/arm/arm-linux-androideabi-4.9" />
+  <remove-project name="platform/prebuilts/gcc/darwin-x86/host/i686-apple-darwin-4.2.1" />
+  <remove-project name="platform/prebuilts/gcc/darwin-x86/x86/x86_64-linux-android-4.9" />
+  <remove-project name="platform/prebuilts/go/darwin-x86" />
+  <remove-project name="platform/prebuilts/python/darwin-x86/2.7.5" />
+
+  <!-- 2. hybris-hal 不构建 Android WebView 浏览器及完整 CTS 套件 -->
+  <remove-project name="LineageOS/android_external_chromium-webview" />
+  <remove-project name="platform/cts" />
+  <remove-project name="platform/developers/build" />
+  <remove-project name="platform/developers/demos" />
+  <remove-project name="platform/developers/docs" />
+  <remove-project name="platform/developers/samples/android" />
+  <remove-project name="platform/pdk" />
+  <remove-project name="platform/test/vts" />
+</manifest>

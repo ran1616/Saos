@@ -1,0 +1,111 @@
+# Sailfish OS (`guacamole`) 移植实时状态与交接看板（STATE.md）
+
+> **AI Agent 必读**：每次开始执行任务前，先核对下方的**全局决策锁**与**当前所处阶段**；每完成一个原子任务（如 `T0.1`），立即将其勾选为 `[x]` 并在第 3 节记录关键产物路径、Git Commit Hash 或遇到的阻塞假设，方便下一位 AI 无缝接力。
+
+---
+
+## 1. 全局架构决策锁（一旦锁定，中途禁止私自变更）
+
+| 决策项 | 当前锁定值 | 备选值 / 变更条件 |
+| :--- | :--- | :--- |
+| **目标机型代号** | `guacamole` (OnePlus 7 Pro 4G: GM1910/1911/1913/1917) | 严禁用于 `guacamoleb` / `guacamoles` / `hotdog` |
+| **Hybris / Android 基线** | **方案 A：`hybris-18.1` + LineageOS 18.1 (Android 11)** | 仅在方案 A 全线跑通后，才可开分支升级方案 B (`hybris-20.0`) |
+| **官方底包固件版本** | **OxygenOS 11.0.9.1**（双槽位 A/B 均已同步） | 禁止混刷 OxygenOS 12.1 动态分区固件 |
+| **目标用户空间架构** | `aarch64`（纯 64 位） | 无备选 |
+| **编译基础设施模式** | **方案 A：Windows 本地 (`git` SSH Deploy Key) + GitHub Actions 免费三阶段流水线** | 备选：本地 250GB Ubuntu 物理机 / 混合云 Self-Hosted Runner |
+| **Sailfish OS 目标版本** | `4.6.0.15`（或当前最新兼容 `hybris-18.1` 稳定版） | 根据实际 SDK 可用源填写精确版本号 |
+| **Rootfs 部署方案** | `userdata` `.stowaways/sailfishos`（调试期首选） / `SLOT_a` | 需在 `T6.2` 确认 `userdata` FBE 加密处理方式 |
+| **内核 Defconfig 路径** | `vendor/sm8150-perf_defconfig`（待 `T3.1` 核验确认） | 以 `BoardConfigCommon.mk` 中 `TARGET_KERNEL_CONFIG` 为准 |
+
+---
+
+## 2. 全量原子任务进度清单（WBS Checklist: `T0.1` – `T8.4` & 云编译 `C1.1` – `C1.6`）
+
+### Cloud Build 基础设施准备（方案 A — 见 [08-github-actions-cloud-build.md](./docs/08-github-actions-cloud-build.md)）
+- [ ] **C1.1** 本地生成 `~/.ssh/id_ed25519` 并为公开移植仓库添加带 `Allow write access` 的 Deploy Key
+- [ ] **C1.2** 验证 `ssh -T git@github.com` 认证通过，且 `git status` 确认 `.gitignore` 严格屏蔽 `backups/` 与 `*.img`
+- [ ] **C1.3** 初始化本地 Git 仓库并推送至 GitHub `main`
+- [ ] **C1.4** 推送 `build/kernel` 跑通 `.github/workflows/01-kernel-check-and-build.yml` 并从 `ci-kernel-latest` 拉回日志
+- [ ] **C1.5** 推送 `build/hal-base` 跑通 `.github/workflows/02-hybris-hal-base.yml` 缓存底座到 `hal-base-hybris-18.1`
+- [ ] **C1.6** 推送 `build/sfos-image` 跑通 `.github/workflows/03-sfos-packages-and-rootfs.yml` 并下载 `SLOT_a` 刷机包
+
+### Phase 0：真机基线准备与宿主环境搭建（见 [01-phase0-1-env-backup-and-sdk.md](./docs/01-phase0-1-env-backup-and-sdk.md)）
+- [ ] **T0.1** 真机型号核验（确认 `guacamole`，排除 5G `guacamoles` / `guacamoleb`）
+- [ ] **T0.2** UFS LUN 核查、双槽位刷齐 OxygenOS 11.0.9.1 与 LineageOS 18.1 全硬件体检
+- [ ] **T0.3** 导出保命分区（`persist`、`modemst1`、`modemst2`、`fsg`、`param`、`op2`、`boot_a`、`dtbo_a`、`vbmeta_a`）并校验 `SHA256SUMS`
+- [ ] **T0.4** Ubuntu 宿主机依赖、16GB Swap、`ccache`、`~/.hadk.env`、`~/.mersdk*.profile` 配置完成
+
+### Phase 1：Sailfish Platform SDK 与 HABUILD 双容器搭建（见 [01-phase0-1-env-backup-and-sdk.md](./docs/01-phase0-1-env-backup-and-sdk.md)）
+- [ ] **T1.1** 下载并解压 Sailfish Platform SDK，验证 `mer-sdk-chroot` 正常进入
+- [ ] **T1.2** 在 Platform SDK 中安装 `android-tools-hadk` 等工具并建立 Ubuntu `ubu-chroot` HABUILD 容器
+- [ ] **T1.3** 修复 chroot 内 DNS/hosts/sudoers 权限问题
+- [ ] **T1.4** `sdk-assistant` 创建 `SailfishOS-$RELEASE` Tooling 与 `oneplus-guacamole-aarch64` Target
+- [ ] **T1.5** 使用 `sb2 -t oneplus-guacamole-aarch64` 交叉编译测试程序验证工具链
+- [ ] **T1.6** 克隆 `references/` 全部 6+ 个对标成功案例仓库
+
+### Phase 2：源码同步与 Blobs 提取（见 [02-phase2-3-source-sync-kernel-and-sar.md](./docs/02-phase2-3-source-sync-kernel-and-sar.md)）
+- [ ] **T2.1** 初始化 `mer-hybris/android` (`hybris-18.1`，未加 `--fetch-submodules`)
+- [ ] **T2.2** 编写 `.repo/local_manifests/guacamole.xml`
+- [ ] **T2.3** 完成 `repo sync` 并验证 `vendor/oneplus/guacamole` 与 `sm8150-common` Blobs 完整无缺
+
+### Phase 3：骁龙 855 内核补丁与 A/B SAR 改造（见 [02-phase2-3-source-sync-kernel-and-sar.md](./docs/02-phase2-3-source-sync-kernel-and-sar.md)）
+- [ ] **T3.1** 定位 `BoardConfigCommon.mk` 中真实内核 `defconfig` 路径
+- [ ] **T3.2** 对标 `cepheus` 修改内核配置，通过 `mer_verify_kernel_config`（0 Errors / 0 Failures）
+- [ ] **T3.3** 实施 `init/initramfs.c` `skip_initramfs` 绕过 C 补丁并配置 `androidboot.selinux=permissive`
+- [ ] **T3.4** 核实真机 `/dev/block/platform/soc/1d84000.ufshc/by-name/*` 块设备映射
+- [ ] **T3.5** 编写 `hybris/hybris-boot/fixup-mountpoints` 的 `guacamole` 分支
+- [ ] **T3.6** 核对 `dtbo.img` / `dtb` 打包与 `BoardConfig` cmdline 参数
+- [ ] **T3.7** 独立编译 `make hybris-boot` 验证内核与 ramdisk 可成功生成 `hybris-boot.img`
+
+### Phase 4：HABUILD 编译与 Android 11 服务裁剪（见 [03-phase4-hybris-hal-initrc-and-droidmedia.md](./docs/03-phase4-hybris-hal-initrc-and-droidmedia.md)）
+- [ ] **T4.1** 配置 `LC_ALL=C` 与 `lunch lineage_guacamole-userdebug`
+- [ ] **T4.2** 完成 `make -j$(nproc) hybris-hal droidmedia` 编译
+- [ ] **T4.3** `unpack_bootimg` 检验 `hybris-boot.img` 内部 cmdline 与 `/init` 脚本
+- [ ] **T4.4** 裁剪 Android 冲突服务（禁用 `surfaceflinger`/`zygote`/`audioserver`/`netd`），确认保留高通 QMI 链与一加 `motor` HAL
+- [ ] **T4.5** 验证 Android 11 `/apex`、VNDK v30 与 `linkerconfig` 生成逻辑
+- [ ] **T4.6** 校验 `droidmedia` (`libdroidmedia.so` / `minisf`) 产物路径
+- [ ] **T4.7** 归档 HABUILD 编译产物与内核补丁至 `patches/`
+
+### Phase 5：Platform SDK RPM 打包与 `droid-config-guacamole`（见 [04-phase5-rpm-droid-configs-and-patterns.md](./docs/04-phase5-rpm-droid-configs-and-patterns.md)）
+- [ ] **T5.1** 初始化 `rpm/dhd`、`hybris/droid-configs`、`hybris/droid-hal-version-guacamole` 目录结构
+- [ ] **T5.2** 编写 `rpm/droid-hal-guacamole.spec`
+- [ ] **T5.3** 编写 `hybris/droid-configs/rpm/droid-config-guacamole.spec`
+- [ ] **T5.4** 编写 `sparse/usr/lib/udev/rules.d/999-droid-system.rules`
+- [ ] **T5.5** 编写槽位感知分区挂载脚本 `droid-mount-partitions.sh`（挂载 `vendor`、`modem`、`dsp`、`bluetooth`、`persist`）
+- [ ] **T5.6** 编写图形环境变量 `droid-hal-device.conf` 与 USB UDC (`a600000.dwc3`) 配置
+- [ ] **T5.7** 编写 `patterns/jolla-hw-adaptation-guacamole.yaml` 与 `jolla-configuration-guacamole.yaml`
+- [ ] **T5.8** 编写 `droid-hal-version-guacamole.spec`
+- [ ] **T5.9** 依次跑通 `build_packages.sh --droid-hal / --configs / --mw / --gg / --version`
+
+### Phase 6：Rootfs 打包、安全刷机与首次 RNDIS 联调（见 [05-phase6-rootfs-mic-ab-flashing-and-debug.md](./docs/05-phase6-rootfs-mic-ab-flashing-and-debug.md)）
+- [ ] **T6.1** 生成并校验 Kickstart (`.ks`)，完成 `build_packages.sh --mic`
+- [ ] **T6.2** 处理 `userdata` FBE 加密（Format Data 或 `SLOT_a` 物理分区部署）
+- [ ] **T6.3** 编写含 `SLOT_a` 槽位保护的 `update-binary` 刷机脚本并打包
+- [ ] **T6.4** 关闭 `vbmeta_a/b` 校验并执行 `fastboot boot hybris-boot.img` 内存试引导
+- [ ] **T6.5** 建立 USB RNDIS (`192.168.2.15`) Telnet 2323 / SSH 连接
+- [ ] **T6.6** 采集首启 `dmesg`、`ramoops`、`journalctl`、`logcat` 确认零致命挂载错误
+- [ ] **T6.7** 确认可稳定开机后，将 `hybris-boot.img` 刷入目标槽位 `boot_a`
+
+### Phase 7A：核心日常子系统点亮（见 [06-phase7a-display-modem-wifi-audio.md](./docs/06-phase7a-display-modem-wifi-audio.md)）
+- [ ] **T7.1** 屏幕点亮：`test_hwcomposer` 通过、`mce` 10-bit 背光（`max_brightness=1023`）正常、Lipstick 90Hz 桌面稳定运行
+- [ ] **T7.2** 蜂窝通信：QMI 链常驻、双卡 `ofono` `binder.d` 识别 SIM1/SIM2、4G 上网/通话/短信正常
+- [ ] **T7.3** 无线连接：`qca_cld3_wlan.ko` Wi-Fi 稳定连接；`bluebinder` 蓝牙扫描/配对正常
+- [ ] **T7.4** 音频子系统：`pulseaudio-modules-droid-hidl` 双扬声器外放、听筒通话与蓝牙音频正常
+
+### Phase 7B & 8：一加专属外设、指纹攻关与 CI 自动化（见 [07-phase7b-camera-motor-slider-sensors-udfps-ci.md](./docs/07-phase7b-camera-motor-slider-sensors-udfps-ci.md)）
+- [ ] **T7.5** 相机与电机：后置三摄可用；**原生 `oneplus-popup-camera-helper` 守护进程驱动前摄自动升降与跌落保护收回**
+- [ ] **T7.6** 一加三段式静音滑块情景模式切换 + DT2W 双击唤醒正常
+- [ ] **T7.7** AW8697 线性马达、`sensorfw`（含通话接近熄屏）、GNSS 定位、Warp 充电状态读取正常
+- [ ] **T7.8** （进阶）Goodix 屏下光学指纹 `sailfish-fpd-community` + HBM 局部高亮联动
+- [ ] **T8.1** 所有内核与设备树改动导出为标准 `patches/*.patch`
+- [ ] **T8.2** 配置本地/GitLab `.gitlab-ci.yml` 自动化构建流水线
+- [ ] **T8.3** 验证 `ssu ar` 与 OTA 升级路径
+- [ ] **T8.4** 完成全硬件回归测试清单并封板发布
+
+---
+
+## 3. AI 会话交接记录区（Handoff Log）
+
+| 日期 / 会话 ID | 完成任务编号 | 关键改动路径 / Git Commit | 当前阻塞问题（Blocker）与下一步指令 |
+| :--- | :--- | :--- | :--- |
+| *示例：2026-11-29* | `初始化` | `PORTING_GUIDE.md`, `docs/*` | 下一步请 AI 从 `T0.1` 开始，先核验真机型号并同步备份 `persist.img`。 |

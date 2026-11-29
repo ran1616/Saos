@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <!-- OnePlus 7 Pro (guacamole) Device, Common & Hardware Trees (LineageOS 18.1 / hybris-18.1) -->
+  <project path="device/oneplus/guacamole" name="LineageOS/android_device_oneplus_guacamole" remote="github" revision="lineage-18.1" />
+  <project path="device/oneplus/sm8150-common" name="LineageOS/android_device_oneplus_sm8150-common" remote="github" revision="lineage-18.1" />
+  <project path="kernel/oneplus/sm8150" name="LineageOS/android_kernel_oneplus_sm8150" remote="github" revision="lineage-18.1" />
+  <project path="hardware/oneplus" name="LineageOS/android_hardware_oneplus" remote="github" revision="lineage-18.1" />
+
+  <!-- Proprietary Vendor Blobs -->
+  <project path="vendor/oneplus" name="TheMuppets/proprietary_vendor_oneplus" remote="github" revision="lineage-18.1" />
+</manifest>
