@@ -25,6 +25,8 @@ jobs:
     env:
       K_BRANCH: ${{ inputs.kernel_branch || 'lineage-18.1' }}
       K_DEFCONFIG: ${{ inputs.defconfig || 'vendor/sm8150-perf_defconfig' }}
+      AOSP_REF: android-11.0.0_r46
+      CLANG_VERSION: clang-r383902b1
 
     steps:
       - name: Checkout Porting Workspace
@@ -35,7 +37,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             bc bison build-essential ccache curl flex git kmod \
-            libelf-dev libssl-dev lz4 python3 python-is-python3 \
+            libelf-dev libssl-dev lz4 perl python3 python-is-python3 \
             u-boot-tools device-tree-compiler zstd
 
       - name: Shallow Clone Kernel, mer-kernel-check & Toolchains
@@ -45,12 +47,20 @@ jobs:
             https://github.com/LineageOS/android_kernel_oneplus_sm8150.git kernel
           git clone --depth=1 https://github.com/mer-hybris/mer-kernel-check.git mer-kernel-check
 
-          # 浅克隆 LineageOS 预编译 aarch64/arm GCC 与 Clang
-          git clone --depth=1 -b "$K_BRANCH" \
+          git clone --depth=1 -b lineage-18.1 \
             https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git gcc64
-          git clone --depth=1 -b "$K_BRANCH" \
+          git clone --depth=1 -b lineage-18.1 \
             https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git gcc32
-          git clone --depth=1 https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 clang-repo || true
+
+          # Match the hybris-18.1 manifest and LineageOS 18.1 Soong default.
+          mkdir clang
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/$AOSP_REF/$CLANG_VERSION.tar.gz" \
+            -o clang.tar.gz
+          tar -xzf clang.tar.gz -C clang
+          ./clang/bin/clang --version
+          ./gcc64/bin/aarch64-linux-android-elfedit --version
+          ./gcc32/bin/arm-linux-androideabi-gcc --version
 
       - name: Apply patches/kernel/*.patch
         run: |
@@ -64,44 +74,40 @@ jobs:
             echo "No kernel patches in patches/kernel/, skipping."
           fi
 
-      - name: Verify Kernel Config via mer_verify_kernel_config
-        id: kcheck
-        continue-on-error: true
-        run: |
-          cd /tmp/kbuild
-          ./mer-kernel-check/mer_verify_kernel_config \
-            "kernel/arch/arm64/configs/$K_DEFCONFIG" \
-            2>&1 | tee "$GITHUB_WORKSPACE/mer_kernel_check.log"
-
-      - name: Compile SM8150 Kernel & Modules
+      - name: Configure, Verify & Compile SM8150 Kernel
+        shell: bash
         run: |
           cd /tmp/kbuild/kernel
-          mkdir -p out_kernel
-          export ARCH=arm64
-          export SUBARCH=arm64
-          export PATH="/tmp/kbuild/gcc64/bin:/tmp/kbuild/gcc32/bin:$PATH"
-          if [ -d /tmp/kbuild/clang-repo/clang-r383902/bin ]; then
-            export PATH="/tmp/kbuild/clang-repo/clang-r383902/bin:$PATH"
-            CC_ARGS="CC=clang CLANG_TRIPLE=aarch64-linux-gnu-"
-          else
-            CC_ARGS=""
-          fi
+          export PATH="/tmp/kbuild/clang/bin:/tmp/kbuild/gcc64/bin:/tmp/kbuild/gcc32/bin:$PATH"
+          export LD_LIBRARY_PATH="/tmp/kbuild/clang/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          kernel_make=(make O=out_kernel ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu-
+            CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi-)
 
-          make O=out_kernel ARCH=arm64 "$K_DEFCONFIG"
-          make -j"$(nproc)" O=out_kernel ARCH=arm64 \
-            $CC_ARGS \
-            CROSS_COMPILE=aarch64-linux-android- \
-            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
-            Image.gz-dtb dtbo.img modules 2>&1 | tee "$GITHUB_WORKSPACE/kernel_build.log" || \
-          make -j"$(nproc)" O=out_kernel ARCH=arm64 \
-            $CC_ARGS \
-            CROSS_COMPILE=aarch64-linux-android- \
-            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
-            Image.gz-dtb modules 2>&1 | tee -a "$GITHUB_WORKSPACE/kernel_build.log"
+          "${kernel_make[@]}" "$K_DEFCONFIG" 2>&1 | tee "$GITHUB_WORKSPACE/kernel_build.log"
+          ../mer-kernel-check/mer_verify_kernel_config out_kernel/.config \
+            2>&1 | tee "$GITHUB_WORKSPACE/mer_kernel_check.log"
+          "${kernel_make[@]}" -j"$(nproc)" Image-dtb modules \
+            2>&1 | tee -a "$GITHUB_WORKSPACE/kernel_build.log"
 
+      - name: Package Kernel, DTBO & Modules
+        run: |
+          cd /tmp/kbuild/kernel
           mkdir -p "$GITHUB_WORKSPACE/kernel_out/modules"
-          cp out_kernel/arch/arm64/boot/Image* "$GITHUB_WORKSPACE/kernel_out/" || true
-          find out_kernel -name "*.ko" -exec cp {} "$GITHUB_WORKSPACE/kernel_out/modules/" \;
+          cp out_kernel/arch/arm64/boot/Image-dtb "$GITHUB_WORKSPACE/kernel_out/"
+          find out_kernel -name "*.ko" -exec cp -t "$GITHUB_WORKSPACE/kernel_out/modules/" {} +
+
+          # BOARD_KERNEL_SEPARATED_DTBO uses Android's packer and 4096-byte pages.
+          mapfile -t overlays < <(find out_kernel/arch/arm64/boot/dts -type f -name '*.dtbo' | LC_ALL=C sort)
+          if [ "${#overlays[@]}" -eq 0 ]; then
+            echo "::error::The kernel build produced no device tree overlays"
+            exit 1
+          fi
+          shell_url="https://android.googlesource.com/platform/system/libufdt/+/refs/tags/$AOSP_REF"
+          curl --fail --silent --show-error --location --retry 3 \
+            "$shell_url/utils/src/mkdtboimg.py?format=TEXT" -o /tmp/kbuild/mkdtboimg.b64
+          base64 -d /tmp/kbuild/mkdtboimg.b64 > /tmp/kbuild/mkdtboimg.py
+          python3 /tmp/kbuild/mkdtboimg.py create "$GITHUB_WORKSPACE/kernel_out/dtbo.img" \
+            --page_size=4096 "${overlays[@]}"
           tar -czf "$GITHUB_WORKSPACE/guacamole-kernel-out.tar.gz" -C "$GITHUB_WORKSPACE" kernel_out
 
       - name: Upload Kernel Artifacts & Check Logs

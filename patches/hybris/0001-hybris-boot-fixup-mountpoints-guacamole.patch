@@ -1,0 +1,82 @@
+diff --git a/fixup-mountpoints b/fixup-mountpoints
+index e4e3984101a06fa0121a6ab08ea15be405fa6dc6..2984c00f823526e7877445f326652c1dacc74e0e 100755
+--- a/fixup-mountpoints
++++ b/fixup-mountpoints
+@@ -14,6 +14,15 @@ shift
+ echo "Fixing mount-points for device $DEVICE"
+ 
+ case "$DEVICE" in
++    "guacamole")
++        # This runs on the build host. The initramfs creates the UFS links
++        # and resolves the active slot when the handset boots.
++        sed -i \
++            -e 's|/dev/block/bootdevice/by-name/|/dev/block/platform/soc/1d84000.ufshc/by-name/|g' \
++            -e 's|/dev/block/by-name/|/dev/block/platform/soc/1d84000.ufshc/by-name/|g' \
++            "$@"
++        ;;
++
+     "pdx235")
+         sed -i \
+             -e 's block/bootdevice/by-name/LTALabel sda3 ' \
+diff --git a/init-script b/init-script
+index e451bae9f4816dd1502a1b614dc88e92a2737eda..d4beb498e3c316f9f6e688d56cee19a93a4f3718 100755
+--- a/init-script
++++ b/init-script
+@@ -161,6 +161,49 @@ load_kernel_modules() {
+     done
+ }
+ 
++# mdev creates the block nodes but does not provide Android's by-name links.
++setup_guacamole_ufs()
++{
++    local by_name=/dev/block/platform/soc/1d84000.ufshc/by-name
++    local partition device name key value slot
++    [ "$DATA_PARTITION" = "$by_name/userdata" ] || return 0
++
++    mkdir -p "$by_name" /dev/block/bootdevice || return 1
++    for partition in /sys/class/block/sd*/uevent; do
++        [ -r "$partition" ] || continue
++        case "$(readlink -f "$partition")" in
++            */1d84000.ufshc/*) ;;
++            *) continue ;;
++        esac
++        device=
++        name=
++        while IFS='=' read -r key value; do
++            case "$key" in
++                DEVNAME) device=$value ;;
++                PARTNAME) name=$value ;;
++            esac
++        done < "$partition"
++        case "$name" in
++            ""|.|..|*/*) continue ;;
++        esac
++        [ -b "/dev/$device" ] || continue
++        ln -sf "/dev/$device" "$by_name/$name"
++    done
++    [ -e /dev/block/bootdevice/by-name ] ||
++        ln -s "$by_name" /dev/block/bootdevice/by-name
++
++    slot="$(get_opt 'androidboot\.slot_suffix')"
++    case "$slot" in
++        _a|_b)
++            for name in system vendor modem dsp bluetooth boot dtbo vbmeta; do
++                if [ -b "$by_name/$name$slot" ] && [ ! -e "$by_name/$name" ]; then
++                    ln -s "$name$slot" "$by_name/$name"
++                fi
++            done
++            ;;
++    esac
++}
++
+ mount_stowaways() {
+     echo "########################## mounting stowaways"
+     if [ ! -z $DATA_PARTITION ]; then
+@@ -380,6 +423,7 @@ if [ "$DONE_SWITCH" = "no" ]; then
+ 
+     # Support /dev/block/mmcXXX only in initrd phase
+     ln -s . /dev/block
++    setup_guacamole_ufs
+     ln -s /proc/mounts /etc/mtab
+ 
+     check_kernel_config

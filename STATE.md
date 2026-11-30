@@ -15,7 +15,7 @@
 | **编译基础设施模式** | **方案 A：Windows 本地 + GitHub Actions 免费三阶段流水线（已配齐 `.gitattributes` 与实体 `rpm/`/`hybris/` 骨架）** | 备选：本地 250GB Ubuntu 物理机 / 混合云 Self-Hosted Runner |
 | **Sailfish OS 目标版本** | `4.6.0.13`（匹配 `coderus/sailfishos-platform-sdk:4.6.0.13` 真实容器标签） | 进阶可选 `5.0.0.43` |
 | **Rootfs 部署方案** | `userdata` `.stowaways/sailfishos`（调试期首选） / `SLOT_a` | 需在 `T6.2` 确认 `userdata` FBE 加密处理方式 |
-| **内核 Defconfig 路径** | `vendor/sm8150-perf_defconfig`（待 `T3.1` 核验确认） | 以 `BoardConfigCommon.mk` 中 `TARGET_KERNEL_CONFIG` 为准 |
+| **内核 Defconfig 路径** | `vendor/sm8150-perf_defconfig`（已核实：`sm8150-common/BoardConfigCommon.mk` 中的 `TARGET_KERNEL_CONFIG`） | 以 `BoardConfigCommon.mk` 中 `TARGET_KERNEL_CONFIG` 为准 |
 
 ---
 
@@ -24,7 +24,7 @@
 ### Cloud Build 基础设施准备（方案 A — 见 [08-github-actions-cloud-build.md](./docs/08-github-actions-cloud-build.md)）
 - [ ] **C1.1** 本地生成 `~/.ssh/id_ed25519` 并为公开移植仓库添加带 `Allow write access` 的 Deploy Key
 - [ ] **C1.2** 验证 `ssh -T git@github.com` 认证通过，且 `git status` 确认 `.gitignore` 严格屏蔽 `backups/` 与 `*.img`
-- [ ] **C1.3** 初始化本地 Git 仓库并推送至 GitHub `main`
+- [x] **C1.3** 初始化本地 Git 仓库并推送至 GitHub `main`（本次执行前本地 `main` 与 `origin/main` 已对齐）
 - [ ] **C1.4** 推送 `build/kernel` 跑通 `.github/workflows/01-kernel-check-and-build.yml` 并从 `ci-kernel-latest` 拉回日志
 - [ ] **C1.5** 推送 `build/hal-base` 跑通 `.github/workflows/02-hybris-hal-base.yml` 缓存底座到 `hal-base-hybris-18.1`
 - [ ] **C1.6** 推送 `build/sfos-image` 跑通 `.github/workflows/03-sfos-packages-and-rootfs.yml` 并下载 `SLOT_a` 刷机包
@@ -49,11 +49,11 @@
 - [ ] **T2.3** 完成 `repo sync` 并验证 `vendor/oneplus/guacamole` 与 `sm8150-common` Blobs 完整无缺
 
 ### Phase 3：骁龙 855 内核补丁与 A/B SAR 改造（见 [02-phase2-3-source-sync-kernel-and-sar.md](./docs/02-phase2-3-source-sync-kernel-and-sar.md)）
-- [ ] **T3.1** 定位 `BoardConfigCommon.mk` 中真实内核 `defconfig` 路径
-- [ ] **T3.2** 对标 `cepheus` 修改内核配置，通过 `mer_verify_kernel_config`（0 Errors / 0 Failures）
-- [ ] **T3.3** 实施 `init/initramfs.c` `skip_initramfs` 绕过 C 补丁并配置 `androidboot.selinux=permissive`
+- [x] **T3.1** 定位 `BoardConfigCommon.mk` 中真实内核 `defconfig` 路径
+- [x] **T3.2** 对标 `cepheus` 修改内核配置，通过 `mer_verify_kernel_config`（0 Errors / 0 Failures；4 项架构/版本不适用警告）
+- [x] **T3.3** 实施 `init/initramfs.c` `skip_initramfs` 绕过 C 补丁并配置 `androidboot.selinux=permissive`
 - [ ] **T3.4** 核实真机 `/dev/block/platform/soc/1d84000.ufshc/by-name/*` 块设备映射
-- [ ] **T3.5** 编写 `hybris/hybris-boot/fixup-mountpoints` 的 `guacamole` 分支
+- [x] **T3.5** 编写 `hybris/hybris-boot/fixup-mountpoints` 的 `guacamole` 分支
 - [ ] **T3.6** 核对 `dtbo.img` / `dtb` 打包与 `BoardConfig` cmdline 参数
 - [ ] **T3.7** 独立编译 `make hybris-boot` 验证内核与 ramdisk 可成功生成 `hybris-boot.img`
 
@@ -109,3 +109,4 @@
 | 日期 / 会话 ID | 完成任务编号 | 关键改动路径 / Git Commit | 当前阻塞问题（Blocker）与下一步指令 |
 | :--- | :--- | :--- | :--- |
 | *示例：2026-11-29* | `初始化` | `PORTING_GUIDE.md`, `docs/*` | 下一步请 AI 从 `T0.1` 开始，先核验真机型号并同步备份 `persist.img`。 |
+| 2026-11-30 / M1 | `C1.3`, `T3.1`, `T3.2`, `T3.3`, `T3.5` | `patches/kernel/0001-defconfig-sailfish-systemd.patch`, `patches/kernel/0002-initramfs-ignore-skip-initramfs.patch`, `patches/device/0001-sm8150-common-sailfish-cmdline.patch`, `patches/hybris/0001-hybris-boot-fixup-mountpoints-guacamole.patch`, `.github/workflows/01-kernel-check-and-build.yml`, `logs/mer_kernel_check_before.log`, `logs/mer_kernel_check_after.log` | 上游核实 `TARGET_KERNEL_CONFIG=vendor/sm8150-perf_defconfig`，未发现 `TARGET_KERNEL_ADDITIONAL_CONFIG`。最终生成 `.config` 的检查为 0 errors / 0 failures、4 项 ARM64/4.14 不适用警告。4 份补丁均 `git apply --check` 通过且为 LF，Stage 1 workflow 的 `actionlint` 检查通过。完整本地内核编译受 Fedora 缺少 `openssl/engine.h` 阻塞，GitHub Actions 尚未运行。`hybris-boot` manifest 指向 `master`，上游无 `hybris-18.1` 分支。未执行 `git push`。 |

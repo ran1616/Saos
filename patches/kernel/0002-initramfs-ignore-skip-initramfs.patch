@@ -1,0 +1,32 @@
+diff --git a/init/initramfs.c b/init/initramfs.c
+index 5ea7f1b5ec44b12c8ea15e1ce2507cdcc4b9454e..6f58e0b7fc10386e95ffaf5f3c7c905dbef682e6 100644
+--- a/init/initramfs.c
++++ b/init/initramfs.c
+@@ -608,13 +608,11 @@ static void __init clean_rootfs(void)
+ }
+ #endif
+ 
+-static int __initdata do_skip_initramfs;
+-
+ static int __init skip_initramfs_param(char *str)
+ {
+ 	if (*str)
+ 		return 0;
+-	do_skip_initramfs = 1;
++	pr_info("hybris: ignoring bootloader skip_initramfs flag\n");
+ 	return 1;
+ }
+ __setup("skip_initramfs", skip_initramfs_param);
+@@ -623,12 +621,6 @@ static int __init populate_rootfs(void)
+ {
+ 	char *err;
+ 
+-	if (do_skip_initramfs) {
+-		if (initrd_start)
+-			free_initrd();
+-		return default_rootfs();
+-	}
+-
+ 	/* Load the built in initramfs */
+ 	err = unpack_to_rootfs(__initramfs_start, __initramfs_size);
+ 	if (err)

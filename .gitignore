@@ -41,3 +41,4 @@ Thumbs.db
 .idea/
 __pycache__/
 *.pyc
+CODEX_TASK_*.md
