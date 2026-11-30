@@ -12,8 +12,8 @@
 | **Hybris / Android 基线** | **方案 A：`hybris-18.1` + LineageOS 18.1 (Android 11)** | 仅在方案 A 全线跑通后，才可开分支升级方案 B (`hybris-20.0`) |
 | **官方底包固件版本** | **OxygenOS 11.0.9.1**（双槽位 A/B 均已同步） | 禁止混刷 OxygenOS 12.1 动态分区固件 |
 | **目标用户空间架构** | `aarch64`（纯 64 位） | 无备选 |
-| **编译基础设施模式** | **方案 A：Windows 本地 (`git` SSH Deploy Key) + GitHub Actions 免费三阶段流水线** | 备选：本地 250GB Ubuntu 物理机 / 混合云 Self-Hosted Runner |
-| **Sailfish OS 目标版本** | `4.6.0.15`（或当前最新兼容 `hybris-18.1` 稳定版） | 根据实际 SDK 可用源填写精确版本号 |
+| **编译基础设施模式** | **方案 A：Windows 本地 + GitHub Actions 免费三阶段流水线（已配齐 `.gitattributes` 与实体 `rpm/`/`hybris/` 骨架）** | 备选：本地 250GB Ubuntu 物理机 / 混合云 Self-Hosted Runner |
+| **Sailfish OS 目标版本** | `4.6.0.13`（匹配 `coderus/sailfishos-platform-sdk:4.6.0.13` 真实容器标签） | 进阶可选 `5.0.0.43` |
 | **Rootfs 部署方案** | `userdata` `.stowaways/sailfishos`（调试期首选） / `SLOT_a` | 需在 `T6.2` 确认 `userdata` FBE 加密处理方式 |
 | **内核 Defconfig 路径** | `vendor/sm8150-perf_defconfig`（待 `T3.1` 核验确认） | 以 `BoardConfigCommon.mk` 中 `TARGET_KERNEL_CONFIG` 为准 |
 

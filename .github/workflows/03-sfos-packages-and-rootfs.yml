@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       sfos_release:
-        description: "Sailfish OS target release (matches coderus/sailfishos-platform-sdk tag)"
+        description: "Sailfish OS target release tag on coderus/sailfishos-platform-sdk (e.g. 4.6.0.13 or 5.0.0.43)"
         required: true
-        default: "4.6.0.15"
+        default: "4.6.0.13"
       hal_release_tag:
         description: "GitHub Release tag containing guacamole-hybris-hal-base.tar.zst"
         required: true
@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     env:
-      SFOS_RELEASE: ${{ inputs.sfos_release || '4.6.0.15' }}
+      SFOS_RELEASE: ${{ inputs.sfos_release || '4.6.0.13' }}
       HAL_RELEASE_TAG: ${{ inputs.hal_release_tag || 'hal-base-hybris-18.1' }}
       PUBLISH_RELEASE: ${{ inputs.publish_release != false && 'true' || 'false' }}
 
@@ -39,6 +39,7 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/share/swift
           sudo docker system prune -af --volumes || true
+          sudo apt-get update && sudo apt-get install -y zstd
           df -h
 
       - name: Download Cached Hybris HAL Base from GitHub Releases
@@ -52,18 +53,31 @@ jobs:
             -D /mnt/sfos_work/downloads
           tar -I zstd -xf /mnt/sfos_work/downloads/guacamole-hybris-hal-base.tar.zst -C /mnt/sfos_work/android
 
-      - name: Prepare rpm/dhd & hybris/droid-configs Layout
+      - name: Prepare rpm/dhd, droid-configs-device & Executable Permissions
         run: |
           cd /mnt/sfos_work/android
           mkdir -p rpm hybris
-          git clone --depth=1 https://github.com/mer-hybris/droid-hal-device.git rpm/dhd
 
           [ -d "$GITHUB_WORKSPACE/rpm" ] && cp -r "$GITHUB_WORKSPACE/rpm/"* rpm/ || true
           [ -d "$GITHUB_WORKSPACE/hybris" ] && cp -r "$GITHUB_WORKSPACE/hybris/"* hybris/ || true
 
+          # 自动拉取三大 mer-hybris 打包骨架子模块
+          [ -d rpm/dhd ] || git clone --depth=1 https://github.com/mer-hybris/droid-hal-device.git rpm/dhd
+          if [ -d hybris/droid-configs ] && [ ! -d hybris/droid-configs/droid-configs-device/.git ]; then
+            rm -rf hybris/droid-configs/droid-configs-device
+            git clone --depth=1 https://github.com/mer-hybris/droid-hal-configs.git hybris/droid-configs/droid-configs-device
+          fi
+          if [ -d hybris/droid-hal-version-guacamole ] && [ ! -d hybris/droid-hal-version-guacamole/droid-hal-version/.git ]; then
+            rm -rf hybris/droid-hal-version-guacamole/droid-hal-version
+            git clone --depth=1 https://github.com/mer-hybris/droid-hal-version.git hybris/droid-hal-version-guacamole/droid-hal-version
+          fi
+
+          # 确保 sparse 脚本具备可执行位
+          find hybris/droid-configs/sparse/usr/bin hybris/droid-configs/sparse/usr/libexec \
+            -type f -exec chmod +x {} \; 2>/dev/null || true
+
       - name: Build RPMs & Rootfs inside Sailfish Platform SDK Docker (--privileged for mic)
         run: |
-          # mic create 需要 loop 设备挂载，必须在 --privileged 容器下运行
           docker run --rm --privileged \
             -v /mnt/sfos_work/android:/android \
             -v /mnt/sfos_work/output:/output \
@@ -74,25 +88,32 @@ jobs:
             "coderus/sailfishos-platform-sdk:$SFOS_RELEASE" bash -c '
               set -euo pipefail
               export ANDROID_ROOT=/android
+              export HADK_TARGET="${VENDOR}-${DEVICE}-${PORT_ARCH}"
+              export SDK_TARGET="SailfishOS-${RELEASE}-${PORT_ARCH}"
+
+              sudo zypper --non-interactive ref
+              sudo zypper --non-interactive in -y android-tools-hadk createrepo_c kmod cpio bsdtar || true
+
+              # 将容器内置的 SailfishOS-$RELEASE-aarch64 Target 映射为 $VENDOR-$DEVICE-$PORT_ARCH
+              if ! sb2-config -l 2>/dev/null | grep -qx "$HADK_TARGET"; then
+                if [ -d "$HOME/.scratchbox2/$SDK_TARGET" ]; then
+                  cp -a "$HOME/.scratchbox2/$SDK_TARGET" "$HOME/.scratchbox2/$HADK_TARGET"
+                  sed -i "s|$SDK_TARGET|$HADK_TARGET|g" "$HOME/.scratchbox2/$HADK_TARGET/sb2.config" 2>/dev/null || true
+                fi
+                if [ -d "/srv/mer/targets/$SDK_TARGET" ] && [ ! -e "/srv/mer/targets/$HADK_TARGET" ]; then
+                  sudo ln -s "/srv/mer/targets/$SDK_TARGET" "/srv/mer/targets/$HADK_TARGET"
+                fi
+              fi
+
               cd "$ANDROID_ROOT"
-
-              if [ -f rpm/droid-hal-guacamole.spec ]; then
-                ./rpm/dhd/helpers/build_packages.sh --droid-hal
-              else
-                echo "WARNING: rpm/droid-hal-guacamole.spec not yet committed in repo; skipping --droid-hal."
-              fi
-
-              if [ -d hybris/droid-configs ]; then
-                ./rpm/dhd/helpers/build_packages.sh --configs
-                ./rpm/dhd/helpers/build_packages.sh --mw
-                ./rpm/dhd/helpers/build_packages.sh --gg
-                ./rpm/dhd/helpers/build_packages.sh --version
-                ./rpm/dhd/helpers/build_packages.sh --mic
-                cp -r sfe-guacamole-*/* /output/ 2>/dev/null || true
-              else
-                echo "ERROR: hybris/droid-configs missing! Follow docs/04-phase5-rpm-droid-configs-and-patterns.md first."
-                exit 1
-              fi
+              ./rpm/dhd/helpers/build_packages.sh --droid-hal
+              ./rpm/dhd/helpers/build_packages.sh --configs
+              # 非交互执行 --mw，防止等待确认提示挂起
+              yes | ./rpm/dhd/helpers/build_packages.sh --mw || ./rpm/dhd/helpers/build_packages.sh --mw --non-interactive
+              ./rpm/dhd/helpers/build_packages.sh --gg
+              ./rpm/dhd/helpers/build_packages.sh --version
+              ./rpm/dhd/helpers/build_packages.sh --mic
+              cp -r sfe-guacamole-*/* /output/ 2>/dev/null || true
             ' 2>&1 | tee /mnt/sfos_work/output/sfos_rpm_mic.log
 
           cp /mnt/sfos_work/downloads/hybris-boot.img /mnt/sfos_work/output/

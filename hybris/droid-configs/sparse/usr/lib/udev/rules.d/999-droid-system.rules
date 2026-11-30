@@ -1,0 +1,31 @@
+# OnePlus 7 Pro (guacamole / sm8150) udev permissions for Sailfish OS
+
+# 1. Qualcomm Adreno 640 GPU & Memory Allocators
+KERNEL=="kgsl-3d0", MODE="0666", OWNER="root", GROUP="graphics"
+KERNEL=="ion", MODE="0666", OWNER="root", GROUP="system"
+SUBSYSTEM=="dma_heap", KERNEL=="*", MODE="0666", OWNER="root", GROUP="system"
+
+# 2. Android Binder / HWBinder / VNDBinder
+KERNEL=="binder", MODE="0666", OWNER="root", GROUP="system"
+KERNEL=="hwbinder", MODE="0666", OWNER="root", GROUP="system"
+KERNEL=="vndbinder", MODE="0666", OWNER="root", GROUP="system"
+KERNEL=="ashmem", MODE="0666", OWNER="root", GROUP="system"
+
+# 3. DRM / Framebuffer Display Nodes
+SUBSYSTEM=="drm", KERNEL=="card*", MODE="0666", GROUP="graphics"
+KERNEL=="fb[0-9]*", MODE="0660", OWNER="root", GROUP="graphics"
+
+# 4. Qualcomm Diag, Video, Camera & DSP Subsystems
+KERNEL=="diag", MODE="0660", OWNER="root", GROUP="system"
+KERNEL=="video[0-9]*", MODE="0660", OWNER="root", GROUP="video"
+KERNEL=="media[0-9]*", MODE="0660", OWNER="root", GROUP="video"
+KERNEL=="v4l-subdev[0-9]*", MODE="0660", OWNER="root", GROUP="video"
+KERNEL=="adsprpc-smd", MODE="0666", OWNER="root", GROUP="system"
+KERNEL=="adsprpc-smd-secure", MODE="0666", OWNER="root", GROUP="system"
+
+# 5. Input Events & OnePlus Tri-State Alert Slider
+SUBSYSTEM=="input", KERNEL=="event[0-9]*", MODE="0660", GROUP="input"
+ACTION=="add|change", SUBSYSTEM=="switch", KERNEL=="tri-state-key", TAG+="systemd"
+
+# 6. Backlight & Double-Tap-to-Wake Nodes
+SUBSYSTEM=="backlight", KERNEL=="panel0-backlight", RUN+="/bin/chmod 0664 /sys/class/backlight/panel0-backlight/brightness"

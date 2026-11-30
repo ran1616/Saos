@@ -166,9 +166,10 @@ sequenceDiagram
 | **Phase 6** | [05-phase6-rootfs-mic-ab-flashing-and-debug.md](./docs/05-phase6-rootfs-mic-ab-flashing-and-debug.md) | `T6.1` – `T6.7` | `mic` rootfs 打包、处理 `userdata` FBE 加密陷阱、一加 `SLOT_a` 防砖刷机脚本、`vbmeta` 禁校验、`fastboot boot` 试引导与 RNDIS/Telnet/ramoops 排错 |
 | **Phase 7A** | [06-phase7a-display-modem-wifi-audio.md](./docs/06-phase7a-display-modem-wifi-audio.md) | `T7.1` – `T7.4` | 90Hz HWC2 点亮与 10-bit 背光（`max_brightness=1023`）、高通 QMI + 双卡 oFono 通话/4G、`qca_cld3_wlan` Wi-Fi 与 `bluebinder` 蓝牙、双扬声器音频路由 |
 | **Phase 7B & 8** | [07-phase7b-camera-motor-slider-sensors-udfps-ci.md](./docs/07-phase7b-camera-motor-slider-sensors-udfps-ci.md) | `T7.5` – `T8.4` | 多摄与**原生前摄升降电机+跌落保护守护进程**、三段式静音滑块、DT2W、线性马达/传感器/GNSS、Goodix UDFPS 攻关、GitLab CI 自动构建与 OTA |
-| **云端编译模式 (方案 A)** | [08-github-actions-cloud-build.md](./docs/08-github-actions-cloud-build.md) | `C1.1` – `C1.6` | **当前锁定编译模式**：Windows 本地 + SSH Key (Deploy Key) + GitHub Actions 免费三阶段流水线（`01-kernel` / `02-hybris-hal` / `03-sfos-image`）与隐私防泄漏规范 |
+| **云端编译模式 (方案 A)** | [08-github-actions-cloud-build.md](./docs/08-github-actions-cloud-build.md) | `C1.1` – `C1.6` | **当前锁定编译模式**：Windows 本地 + GitHub Actions 免费三阶段流水线（`01-kernel` / `02-hybris-hal` / `03-sfos-image`）与实体 `rpm/`、`hybris/` 骨架 |
+| **人工配合与 9008 救砖** | [09-human-operator-and-edl-unbrick.md](./docs/09-human-operator-and-edl-unbrick.md) | 人工前置/兜底 | **真机操作者必读**：人机分工边界、Windows USB RNDIS 驱动配置与高通 9008 / MSMDownloadTool 终极救砖流程 |
 
-> **重要说明**：当前项目已锁定 **方案 A 云端编译架构**（见 [08-github-actions-cloud-build.md](./docs/08-github-actions-cloud-build.md)）。若无本地 250GB Ubuntu 宿主机，Phase 1–5 中的 `sfossdk` / `ubu-chroot` 命令均由 `.github/workflows/01..03.yml` 自动容器化代跑；但 **严禁将 `backups/`（含 `persist.img`、`modemst1/2.img`）推送至公开 GitHub 仓库**！
+> **重要说明**：当前项目已锁定 **方案 A 云端编译架构**（见 [08-github-actions-cloud-build.md](./docs/08-github-actions-cloud-build.md)），仓库内已预先生成实体 `rpm/`、`hybris/droid-configs/`、`hybris/droid-hal-version-guacamole/`、`patches/` 与 `.gitattributes`（强制 LF 换行符）。但 **严禁将 `backups/`（含 `persist.img`、`modemst1/2.img`）推送至公开 GitHub 仓库**！
 
 ---
 

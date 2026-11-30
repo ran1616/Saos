@@ -52,10 +52,12 @@ GitHub 免费 `ubuntu-22.04` Runner 默认仅有 ~25–30 GB 剩余空间，直�
 
 | 优化手段 | 节省 / 释放空间 | 实现位置 |
 | :--- | :--- | :--- |
-| **1. 清空预装重型工具链** | **释放 ~40–45 GB**（总可用达 ~70+ GB） | 删 `/usr/share/dotnet`、`/usr/local/lib/android`、`/opt/ghc`、`/opt/hostedtoolcache`、`/usr/share/swift` + `docker system prune` |
-| **2. 转移编译目录到 `/mnt/habuild` + 8GB Swap** | 避免根分区碎片与 `ld.lld` OOM | `/mnt` 挂载全盘最大空间，创建 `/mnt/swapfile` |
+| **1. `easimon/maximize-build-space@v10` LVM 合并 + 8GB Swap** | **腾出 ~105+ GB 连续空间** + 8GB Swap 防 `ld.lld` OOM | 自动清理 dotnet/android/haskell/codeql/docker 并合并 `/` 与 `/mnt` 到 `/mnt/habuild` |
+| **2. 容器内非 root `builder` 用户 + `USER` 变量** | 防止 Android 11 Soong 因 root 或缺 `USER` 报错退出 | 在 `ubuntu:20.04` 内以宿主机 `$UID:$GID` 建 `builder` 用户执行 `make` |
 | **3. 浅克隆 `repo init --depth=1` + `-c`** | **节省 ~25–30 GB** | 仅拉当前分支最新 1 次提交（不加 `--fetch-submodules`） |
 | **4. `manifests/slimming-hybris-18.1.xml` 裁剪** | **再省 ~20–25 GB** | 移除 `darwin-x86` 工具链、`chromium-webview`、`cts`、`pdk`、`test/vts` |
+
+> **第 3 阶段容器镜像提示**：`03-sfos-packages-and-rootfs.yml` 默认使用 Docker Hub 已验证存在的 **`coderus/sailfishos-platform-sdk:4.6.0.13`**（Sailfish 5 可切至 `5.0.0.43`），并在容器内自动拉取 `droid-hal-device`/`droid-hal-configs`/`droid-hal-version` 子模块及自动映射 `oneplus-guacamole-aarch64` Target。
 
 > **AI 排错提示（Soong `<remove-project>` 报错）**：若 `repo sync` 报 `remove-project element specifies non-existent project`，说明上游 `hybris-18.1` 清单未包含该名称。AI 只需查看云端 `repo_sync.log` 确认报错行，从 `manifests/slimming-hybris-18.1.xml` 删除或修正对应 `<remove-project>` 后重新推送触发即可。
 

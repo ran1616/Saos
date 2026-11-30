@@ -1,0 +1,40 @@
+Description: Jolla HW Adaptation pattern for OnePlus 7 Pro (guacamole)
+Name: jolla-hw-adaptation-guacamole
+Requires:
+  - droid-hal-guacamole
+  - droid-hal-guacamole-img-boot
+  - droid-hal-guacamole-kernel-modules
+  - droid-config-guacamole
+  - droid-config-guacamole-sailfish
+  - droid-config-guacamole-pulseaudio-settings
+  - droid-config-guacamole-policy-settings
+  - droid-config-guacamole-preinit-values
+  - droid-hal-version-guacamole
+
+  # Hybris Core & Graphics
+  - libhybris-libEGL
+  - libhybris-libGLESv2
+  - libhybris-libwayland-egl
+  - qt5-qpa-hwcomposer-plugin
+  - qtscenegraph-adaptation
+
+  # Multimedia & Camera (Android 11)
+  - droidmedia
+  - gstreamer1.0-droid
+  - gmp-droid
+
+  # Audio (Android 11 必须使用 -hidl，不可用 -jb2q)
+  - pulseaudio-modules-droid-hidl
+  - pulseaudio-policy-enforcement
+
+  # Telephony / Dual-SIM / Connectivity
+  - ofono-binder-plugin
+  - jolla-settings-networking-multisim
+  - bluebinder
+  - usb-moded-defaults-android
+
+  # Sensors & Location
+  - sensorfw-qt5-hybris
+  - geoclue-provider-hybris-binder
+
+Summary: Jolla HW Adaptation OnePlus 7 Pro (guacamole)

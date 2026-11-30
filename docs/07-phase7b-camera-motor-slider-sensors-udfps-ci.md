@@ -27,82 +27,22 @@ rg -n "motor|direction|enable|position|hall" \
 > [!CAUTION]
 > **硬件安全警告**：测试阶段手动操作电机 sysfs 时，若内核驱动未做硬件超时自断电，**绝对禁止长时间保持通电状态**（单次行程约 `0.8s`），否则可能烧毁步进电机驱动芯片或线圈！优先检查 `init.guacamole.rc` 对节点的默认权限。
 
-### 3. Sailfish 原生前摄升降与跌落保护守护进程模板
+### 3. Sailfish 原生前摄升降与跌落保护守护进程
 
-将以下脚本保存为 `sparse/usr/libexec/oneplus-popup-camera-helper.py`（`chmod 0755`），并在 `droid-configs` 中配套 systemd 服务：
+仓库内已提供可直接编译打包的完整实现（无需自行从零补全）：
+- Python 守护脚本：[oneplus-popup-camera-helper.py](../hybris/droid-configs/sparse/usr/libexec/oneplus-popup-camera-helper.py)
+- Systemd 服务单元：[oneplus-popup-camera.service](../hybris/droid-configs/sparse/usr/lib/systemd/system/oneplus-popup-camera.service)
 
-```python
-#!/usr/bin/env python3
-"""
-OnePlus 7 Pro (guacamole) Sailfish OS Pop-up Camera Motor Daemon
-替代 LineageOS Java camera_helper：
-1. 监听前摄 HAL/相机进程活动或手动 D-Bus/文件触发，控制电机升起/收回；
-2. 校验霍尔位置传感器与单次运动超时保护；
-3. 预留加速度计自由落体检测接口，触发紧急收回保护。
-"""
-import os
-import time
-import glob
-import signal
-import sys
-
-# 注意：AI 需根据 T7.5 第2步 rg 结果核实并替换以下真实路径！
-MOTOR_CANDIDATES = [
-    "/sys/devices/platform/vendor/vendor:motor_pl",
-    "/sys/devices/platform/soc/*.motor",
-    "/sys/class/motor",
-]
-
-def find_motor_dir():
-    for pattern in MOTOR_CANDIDATES:
-        matches = glob.glob(pattern)
-        for m in matches:
-            if os.path.exists(os.path.join(m, "enable")) and os.path.exists(os.path.join(m, "direction")):
-                return m
-    return None
-
-def write_sysfs(path, value):
-    with open(path, "w") as f:
-        f.write(str(value))
-
-def move_motor(motor_dir, up=True):
-    direction_file = os.path.join(motor_dir, "direction")
-    enable_file = os.path.join(motor_dir, "enable")
-    write_sysfs(direction_file, "1" if up else "0")
-    write_sysfs(enable_file, "1")
-    # 安全限位等待（约 0.85 秒行程，超时保护）
-    time.sleep(0.9)
-
-def main():
-    motor_dir = find_motor_dir()
-    if not motor_dir:
-        print("ERROR: motor sysfs directory not found!", file=sys.stderr)
-        sys.exit(1)
-
-    state_up = False
-    print(f"Monitoring pop-up camera motor at {motor_dir}...")
-
-    def handle_exit(signum, frame):
-        if state_up:
-            move_motor(motor_dir, up=False)
-        sys.exit(0)
-
-    signal.signal(signal.SIGTERM, handle_exit)
-    signal.signal(signal.SIGINT, handle_exit)
-
-    # 实现策略：通过检测 /usr/libexec/droid-hybris/system/bin/logcat 或 camera HAL 进程
-    # 打开前置 sensor (IMX471 / camera id 1) 的事件，或订阅 droidmedia 前摄切换标记。
-    # 示例轮询/监听框架（具体事件源由 AI 依据实机 logcat 前摄特征字段补全）：
-    while True:
-        # TODO(AI): 实测 Sailfish jolla-camera 切换至前置镜头时 logcat / droidmedia 输出的特征行
-        # 例如监听到 FRONT_CAMERA_OPEN -> if not state_up: move_motor(motor_dir, True); state_up = True
-        # 监听到 FRONT_CAMERA_CLOSE -> if state_up: move_motor(motor_dir, False); state_up = False
-        # 跌落保护：接入 sensorfw AccelerometerSensor，当合加速度 sqrt(x^2+y^2+z^2) < 2.0 m/s^2 持续 120ms 且 state_up=True 时立即 move_motor(motor_dir, False)
-        time.sleep(0.2)
-
-if __name__ == "__main__":
-    main()
-```
+核心机制说明：
+1. **自动路径探测与超时保护**：自动搜索 `/sys/devices/platform/vendor/vendor:motor_pl` 等节点，写入 `direction` + `enable` 后限制单次行程等待 `0.85s`，进程收到 `SIGTERM`/`SIGINT` 时若处于升起状态会自动收回；
+2. **双路触发源**：主线程流式读取 `/usr/libexec/droid-hybris/system/bin/logcat -v brief *:I`，匹配前置 `cameraId=1` / `IMX471` 打开与关闭日志；后台线程监听 `/run/oneplus-popup-motor.cmd`，方便真机 SSH 手动安全测试：
+   ```bash
+   echo up > /run/oneplus-popup-motor.cmd
+   sleep 2
+   echo down > /run/oneplus-popup-motor.cmd
+   ```
+3. **自由落体跌落保护**：后台 `freefall_watchdog` 线程以 `25Hz` 轮询 IIO 加速度计，若镜头处于升起状态且合加速度连续 3 次低于 `2.0 m/s^2`，立即触发紧急收回。
+*(注：若真机 `logcat` 中 QTI Camera3 打开前置的日志关键字略有不同，仅需调整脚本顶部的 `OPEN_FRONT_RE` / `CLOSE_FRONT_RE` 正则即可。)*
 
 ### 4. 后置三摄 (`droidmedia` + `gst-droid`) 调试命令
 ```bash

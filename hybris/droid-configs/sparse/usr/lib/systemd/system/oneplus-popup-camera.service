@@ -1,0 +1,13 @@
+[Unit]
+Description=OnePlus 7 Pro Pop-Up Camera Motor & Free-Fall Protection Daemon
+After=droid-hal-init.service sensorfwd.service
+Requires=droid-hal-init.service
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=3
+ExecStart=/usr/bin/python3 /usr/libexec/oneplus-popup-camera-helper.py
+
+[Install]
+WantedBy=multi-user.target

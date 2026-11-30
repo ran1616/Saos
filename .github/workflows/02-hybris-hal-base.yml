@@ -32,39 +32,27 @@ jobs:
       USE_SLIMMING: ${{ inputs.use_slimming_manifest != false && 'true' || 'false' }}
 
     steps:
+      - name: Maximize Build Space (~105GB+ LVM Merge + 8GB Swap)
+        uses: easimon/maximize-build-space@v10
+        with:
+          root-reserve-mb: 8192
+          swap-size-mb: 8192
+          remove-dotnet: 'true'
+          remove-android: 'true'
+          remove-haskell: 'true'
+          remove-codeql: 'true'
+          remove-docker-images: 'true'
+          build-mount-path: '/mnt/habuild'
+
       - name: Checkout Porting Workspace
         uses: actions/checkout@v4
 
-      - name: Reclaim Runner Disk Space & Configure 8GB Swap
-        run: |
-          echo "=== Disk before cleanup ==="
-          df -h
-          sudo rm -rf \
-            /usr/share/dotnet \
-            /usr/local/lib/android \
-            /opt/ghc \
-            /opt/hostedtoolcache \
-            /usr/share/swift \
-            /usr/local/share/powershell \
-            /usr/local/.ghcup
-          sudo docker system prune -af --volumes || true
-          sudo apt-get clean
-
-          SWAP_TARGET="/mnt/swapfile"
-          [ -d /mnt ] || SWAP_TARGET="/swapfile"
-          sudo fallocate -l 8G "$SWAP_TARGET"
-          sudo chmod 600 "$SWAP_TARGET"
-          sudo mkswap "$SWAP_TARGET"
-          sudo swapon "$SWAP_TARGET"
-
-          echo "=== Disk & Memory after cleanup ==="
-          df -h
-          free -h
-
-      - name: Prepare Workspace on Largest Partition (/mnt/habuild)
+      - name: Prepare HABUILD Directories & Inspect Disk/RAM
         run: |
           sudo mkdir -p /mnt/habuild/android /mnt/habuild/ccache /mnt/habuild/out_release
           sudo chown -R "$USER:$USER" /mnt/habuild
+          df -h
+          free -h
 
       - name: Restore ccache
         uses: actions/cache@v4
@@ -117,14 +105,15 @@ jobs:
           apply_dir "/mnt/habuild/android/device/oneplus/sm8150-common" "$GITHUB_WORKSPACE/patches/device"
           apply_dir "/mnt/habuild/android/hybris/hybris-boot" "$GITHUB_WORKSPACE/patches/hybris"
 
-      - name: Build hybris-hal & droidmedia inside Ubuntu 20.04 HABUILD Container
+      - name: Build hybris-hal & droidmedia as Non-Root builder inside Ubuntu 20.04
         run: |
+          HOST_UID=$(id -u)
+          HOST_GID=$(id -g)
           docker run --rm \
             -v /mnt/habuild/android:/android \
             -v /mnt/habuild/ccache:/ccache \
-            -e USE_CCACHE=1 \
-            -e CCACHE_DIR=/ccache \
-            -e LC_ALL=C \
+            -e HOST_UID="$HOST_UID" \
+            -e HOST_GID="$HOST_GID" \
             ubuntu:20.04 bash -c '
               set -euo pipefail
               export DEBIAN_FRONTEND=noninteractive
@@ -135,10 +124,26 @@ jobs:
                 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip \
                 zlib1g-dev python3 python-is-python3 openjdk-11-jdk sudo kmod cpio
 
-              cd /android
-              source build/envsetup.sh
-              lunch lineage_guacamole-userdebug
-              make -j"$(nproc)" hybris-hal droidmedia
+              # Android 11 Soong 要求非 root 用户且必须设置 USER 环境变量
+              groupadd -f -g "$HOST_GID" builder
+              id -u builder >/dev/null 2>&1 || useradd -m -u "$HOST_UID" -g "$HOST_GID" -s /bin/bash builder
+              chown -R builder:builder /ccache
+
+              su -m builder -c "
+                set -euo pipefail
+                export USER=builder
+                export LOGNAME=builder
+                export HOME=/home/builder
+                export HOSTNAME=habuild
+                export LC_ALL=C
+                export USE_CCACHE=1
+                export CCACHE_DIR=/ccache
+                export JAVA_HOME=/usr/lib/jvm/java-11-openjdk-amd64
+                cd /android
+                source build/envsetup.sh
+                lunch lineage_guacamole-userdebug
+                make -j\$(nproc) hybris-hal droidmedia
+              "
             ' 2>&1 | tee /mnt/habuild/out_release/hybris_hal_build.log
 
       - name: Package HAL Base Archive for Phase 5/6

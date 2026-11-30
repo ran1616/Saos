@@ -1,0 +1,13 @@
+[Unit]
+Description=Mount OnePlus 7 Pro slot-aware vendor and firmware partitions
+DefaultDependencies=no
+Before=droid-hal-init.service local-fs.target
+After=systemd-udevd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/droid-mount-partitions.sh
+
+[Install]
+WantedBy=local-fs.target
