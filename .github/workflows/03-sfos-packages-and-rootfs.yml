@@ -108,8 +108,8 @@ jobs:
               cd "$ANDROID_ROOT"
               ./rpm/dhd/helpers/build_packages.sh --droid-hal
               ./rpm/dhd/helpers/build_packages.sh --configs
-              # 非交互执行 --mw，防止等待确认提示挂起
-              yes | ./rpm/dhd/helpers/build_packages.sh --mw || ./rpm/dhd/helpers/build_packages.sh --mw --non-interactive
+              # 非交互执行 --mw，使用 { yes || true; } 防止 set -o pipefail 下 SIGPIPE(141) 误判失败
+              { yes || true; } | ./rpm/dhd/helpers/build_packages.sh --mw
               ./rpm/dhd/helpers/build_packages.sh --gg
               ./rpm/dhd/helpers/build_packages.sh --version
               ./rpm/dhd/helpers/build_packages.sh --mic

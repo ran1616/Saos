@@ -149,16 +149,33 @@ jobs:
       - name: Package HAL Base Archive for Phase 5/6
         run: |
           cd /mnt/habuild/android
-          tar -I "zstd -T0 -6" -cf /mnt/habuild/out_release/guacamole-hybris-hal-base.tar.zst \
+          # 收集 droid-hal-device.inc (--droid-hal) 所需的源码头文件树 + 编译产物（剔除 .git 与 *.o 减体积）
+          PACK_PATHS=()
+          for p in \
             out/target/product/guacamole/hybris-boot.img \
             out/target/product/guacamole/dtbo.img \
             out/target/product/guacamole/system \
             out/target/product/guacamole/vendor \
-            out/target/product/guacamole/obj/PACKAGING/hybris_hal* 2>/dev/null || \
-          tar -I "zstd -T0 -6" -cf /mnt/habuild/out_release/guacamole-hybris-hal-base.tar.zst \
-            out/target/product/guacamole/hybris-boot.img \
-            out/target/product/guacamole/system \
-            out/target/product/guacamole/vendor
+            out/target/product/guacamole/root \
+            out/target/product/guacamole/obj/KERNEL_OBJ/usr \
+            device/oneplus \
+            hybris/hybris-boot \
+            bionic/libc/include \
+            bionic/libc/private \
+            system/core \
+            system/media \
+            hardware/libhardware \
+            hardware/libhardware_legacy \
+            frameworks/native/libs/nativewindow \
+            frameworks/native/libs/arect \
+            frameworks/native/libs/nativebase \
+            external/kernel-headers \
+            external/libnfc-nxp \
+            external/droidmedia; do
+            [ -e "$p" ] && PACK_PATHS+=("$p")
+          done
+          tar --exclude=".git" --exclude="*.o" -I "zstd -T0 -6" \
+            -cf /mnt/habuild/out_release/guacamole-hybris-hal-base.tar.zst "${PACK_PATHS[@]}"
 
           cp out/target/product/guacamole/hybris-boot.img /mnt/habuild/out_release/
           ls -lh /mnt/habuild/out_release/

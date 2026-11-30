@@ -25,7 +25,7 @@
 - [ ] **C1.1** 本地生成 `~/.ssh/id_ed25519` 并为公开移植仓库添加带 `Allow write access` 的 Deploy Key
 - [ ] **C1.2** 验证 `ssh -T git@github.com` 认证通过，且 `git status` 确认 `.gitignore` 严格屏蔽 `backups/` 与 `*.img`
 - [x] **C1.3** 初始化本地 Git 仓库并推送至 GitHub `main`（本次执行前本地 `main` 与 `origin/main` 已对齐）
-- [ ] **C1.4** 推送 `build/kernel` 跑通 `.github/workflows/01-kernel-check-and-build.yml` 并从 `ci-kernel-latest` 拉回日志
+- [x] **C1.4** 推送 `build/kernel` 跑通 `.github/workflows/01-kernel-check-and-build.yml` 并从 `ci-kernel-latest` 拉回日志（云端首次即通过：`mer_verify_kernel_config` 0 错 + `Image-dtb` & `.dtbo` 编译成功）
 - [ ] **C1.5** 推送 `build/hal-base` 跑通 `.github/workflows/02-hybris-hal-base.yml` 缓存底座到 `hal-base-hybris-18.1`
 - [ ] **C1.6** 推送 `build/sfos-image` 跑通 `.github/workflows/03-sfos-packages-and-rootfs.yml` 并下载 `SLOT_a` 刷机包
 
@@ -45,7 +45,7 @@
 
 ### Phase 2：源码同步与 Blobs 提取（见 [02-phase2-3-source-sync-kernel-and-sar.md](./docs/02-phase2-3-source-sync-kernel-and-sar.md)）
 - [ ] **T2.1** 初始化 `mer-hybris/android` (`hybris-18.1`，未加 `--fetch-submodules`)
-- [ ] **T2.2** 编写 `.repo/local_manifests/guacamole.xml`
+- [x] **T2.2** 编写 `.repo/local_manifests/guacamole.xml`（已核对 `hybris-18.1` 清单、`lineage.dependencies`、`TheMuppets` `lineage-18.1` 及 `slimming-hybris-18.1.xml`）
 - [ ] **T2.3** 完成 `repo sync` 并验证 `vendor/oneplus/guacamole` 与 `sm8150-common` Blobs 完整无缺
 
 ### Phase 3：骁龙 855 内核补丁与 A/B SAR 改造（见 [02-phase2-3-source-sync-kernel-and-sar.md](./docs/02-phase2-3-source-sync-kernel-and-sar.md)）
@@ -54,7 +54,7 @@
 - [x] **T3.3** 实施 `init/initramfs.c` `skip_initramfs` 绕过 C 补丁并配置 `androidboot.selinux=permissive`
 - [ ] **T3.4** 核实真机 `/dev/block/platform/soc/1d84000.ufshc/by-name/*` 块设备映射
 - [x] **T3.5** 编写 `hybris/hybris-boot/fixup-mountpoints` 的 `guacamole` 分支
-- [ ] **T3.6** 核对 `dtbo.img` / `dtb` 打包与 `BoardConfig` cmdline 参数
+- [x] **T3.6** 核对 `dtbo.img` / `dtb` 打包与 `BoardConfig` cmdline 参数（云端 `01-kernel-check-and-build.yml` 已验证 `.dtbo` + `Image-dtb` 编译打包通过）
 - [ ] **T3.7** 独立编译 `make hybris-boot` 验证内核与 ramdisk 可成功生成 `hybris-boot.img`
 
 ### Phase 4：HABUILD 编译与 Android 11 服务裁剪（见 [03-phase4-hybris-hal-initrc-and-droidmedia.md](./docs/03-phase4-hybris-hal-initrc-and-droidmedia.md)）
@@ -110,3 +110,5 @@
 | :--- | :--- | :--- | :--- |
 | *示例：2026-11-29* | `初始化` | `PORTING_GUIDE.md`, `docs/*` | 下一步请 AI 从 `T0.1` 开始，先核验真机型号并同步备份 `persist.img`。 |
 | 2026-11-30 / M1 | `C1.3`, `T3.1`, `T3.2`, `T3.3`, `T3.5` | `patches/kernel/0001-defconfig-sailfish-systemd.patch`, `patches/kernel/0002-initramfs-ignore-skip-initramfs.patch`, `patches/device/0001-sm8150-common-sailfish-cmdline.patch`, `patches/hybris/0001-hybris-boot-fixup-mountpoints-guacamole.patch`, `.github/workflows/01-kernel-check-and-build.yml`, `logs/mer_kernel_check_before.log`, `logs/mer_kernel_check_after.log` | 上游核实 `TARGET_KERNEL_CONFIG=vendor/sm8150-perf_defconfig`，未发现 `TARGET_KERNEL_ADDITIONAL_CONFIG`。最终生成 `.config` 的检查为 0 errors / 0 failures、4 项 ARM64/4.14 不适用警告。4 份补丁均 `git apply --check` 通过且为 LF，Stage 1 workflow 的 `actionlint` 检查通过。完整本地内核编译受 Fedora 缺少 `openssl/engine.h` 阻塞，GitHub Actions 尚未运行。`hybris-boot` manifest 指向 `master`，上游无 `hybris-18.1` 分支。未执行 `git push`。 |
+| 2026-11-30 / CI-1 | `C1.4`, `T3.6` | `ci-kernel-latest` (`kernel_build.log`, `mer_kernel_check.log`) | 云端 `01-kernel-check-and-build.yml` 首次运行即全部绿灯通过：`mer_verify_kernel_config` 0 errors / 0 failures；14,576 行内核编译日志零报错，成功产出 `Image-dtb`、`.dtbo` 叠加层及内核模块。下一步推进 Milestone 2 Pre-Flight 审计。 |
+| 2026-11-30 / M2-Pre | `T2.2` | `manifests/slimming-hybris-18.1.xml`, `.github/workflows/02-hybris-hal-base.yml`, `.github/workflows/03-sfos-packages-and-rootfs.yml` | 核实 `TheMuppets/proprietary_vendor_oneplus` (`lineage-18.1`) 公开可用且含 `guacamole`/`sm8150-common`；修正 `slimming-hybris-18.1.xml` 中 12 条上游不存在的 `<remove-project>`；在 `02` 补齐 `droid-hal-device.inc` 所需的 Android 头文件目录归档；在 `03` 移除无效 `--non-interactive` 并修复 `yes` SIGPIPE `pipefail` 问题。准备推送 `build/hal-base` 触发 Stage 2。 |
