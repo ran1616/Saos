@@ -8,7 +8,6 @@
 <manifest>
   <remove-project name="platform/cts" />
   <remove-project name="platform/pdk" />
-  <remove-project name="platform/test/vts" />
   <remove-project name="platform/test/vts-testcase/fuzz" />
   <remove-project name="platform/test/vts-testcase/hal" />
   <remove-project name="platform/test/vts-testcase/hal-trace" />
