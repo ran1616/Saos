@@ -29,7 +29,7 @@ jobs:
     env:
       HYBRIS_BRANCH: ${{ inputs.hybris_branch || 'hybris-18.1' }}
       HAL_RELEASE_TAG: ${{ inputs.release_tag || 'hal-base-hybris-18.1' }}
-      USE_SLIMMING: ${{ inputs.use_slimming_manifest != false && 'true' || 'false' }}
+      USE_SLIMMING: ${{ (github.event_name == 'push' || inputs.use_slimming_manifest) && 'true' || 'false' }}
 
     steps:
       - name: Maximize Build Space (~105GB+ LVM Merge + 8GB Swap)
@@ -70,23 +70,41 @@ jobs:
           sudo chmod +x /usr/local/bin/repo
 
       - name: Repo Init & Shallow Sync (No --fetch-submodules!)
+        working-directory: /mnt/habuild/android
         run: |
-          cd /mnt/habuild/android
-          git config --global user.name "GitHub Actions Porter"
-          git config --global user.email "actions@users.noreply.github.com"
-          git config --global color.ui false
+          set -o pipefail
+          logs=("$GITHUB_WORKSPACE/repo_sync.log" /mnt/habuild/out_release/repo_sync.log)
+          trap 'if (( $? != 0 )); then
+            df -h 2>&1 | tee -a "${logs[@]}" || true
+            tail -n 100 "${logs[0]}" || true
+          fi' EXIT
 
-          repo init -u https://github.com/mer-hybris/android.git -b "$HYBRIS_BRANCH" --depth=1
-          mkdir -p .repo/local_manifests
-          cp "$GITHUB_WORKSPACE/manifests/guacamole.xml" .repo/local_manifests/guacamole.xml
+          {
+            git config --global user.name "GitHub Actions Porter"
+            git config --global user.email "actions@users.noreply.github.com"
+            git config --global color.ui false
+            repo init -u https://github.com/mer-hybris/android.git -b "$HYBRIS_BRANCH" --depth=1
+            mkdir -p .repo/local_manifests
+            cp "$GITHUB_WORKSPACE/manifests/guacamole.xml" .repo/local_manifests/guacamole.xml
 
-          if [ "$USE_SLIMMING" = "true" ] && [ -f "$GITHUB_WORKSPACE/manifests/slimming-hybris-18.1.xml" ]; then
-            cp "$GITHUB_WORKSPACE/manifests/slimming-hybris-18.1.xml" .repo/local_manifests/slimming.xml
+            if [ "$USE_SLIMMING" = "true" ] && [ -f "$GITHUB_WORKSPACE/manifests/slimming-hybris-18.1.xml" ]; then
+              cp "$GITHUB_WORKSPACE/manifests/slimming-hybris-18.1.xml" .repo/local_manifests/slimming.xml
+            fi
+          } 2>&1 | tee "${logs[@]}"
+
+          # Repo handles full-history fallback for pinned SHAs per project.
+          sync_args=(-c --force-sync --no-clone-bundle --optimized-fetch --prune)
+          if ! repo sync "${sync_args[@]}" -j4 2>&1 | tee -a "${logs[@]}"; then
+            mapfile -t failed_projects < <(awk '
+              /^Failing repos \((network|checkout)\):$/ { listing = 1; next }
+              listing && /^[[:alnum:]_][[:alnum:]_.\/+\-]*$/ { print; next }
+              { listing = 0 }
+            ' "${logs[0]}" | sort -u)
+            # If repo could not report any paths, retry the shallow sync at lower concurrency.
+            echo "Retrying repo sync at -j2 (${#failed_projects[@]} reported projects)." | tee -a "${logs[@]}"
+            repo sync "${sync_args[@]}" -j2 -- "${failed_projects[@]}" 2>&1 | tee -a "${logs[@]}"
           fi
-
-          # 警告：hybris-18.1+ 严禁使用 --fetch-submodules！
-          repo sync -c --no-clone-bundle --optimized-fetch --prune -j4 2>&1 | tee /mnt/habuild/out_release/repo_sync.log
-          df -h
+          df -h 2>&1 | tee -a "${logs[@]}"
 
       - name: Apply Guacamole Patches (kernel / device / hybris)
         run: |
@@ -106,6 +124,7 @@ jobs:
           apply_dir "/mnt/habuild/android/hybris/hybris-boot" "$GITHUB_WORKSPACE/patches/hybris"
 
       - name: Build hybris-hal & droidmedia as Non-Root builder inside Ubuntu 20.04
+        shell: bash
         run: |
           HOST_UID=$(id -u)
           HOST_GID=$(id -g)
@@ -144,9 +163,10 @@ jobs:
                 lunch lineage_guacamole-userdebug
                 make -j\$(nproc) hybris-hal droidmedia
               "
-            ' 2>&1 | tee /mnt/habuild/out_release/hybris_hal_build.log
+            ' 2>&1 | tee "$GITHUB_WORKSPACE/hybris_hal_build.log" /mnt/habuild/out_release/hybris_hal_build.log
 
       - name: Package HAL Base Archive for Phase 5/6
+        id: package_hal
         run: |
           cd /mnt/habuild/android
           # 收集 droid-hal-device.inc (--droid-hal) 所需的源码头文件树 + 编译产物（剔除 .git 与 *.o 减体积）
@@ -184,21 +204,39 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TARGET: ${{ github.event.repository.default_branch }}
+          HAL_PACKAGE_OUTCOME: ${{ steps.package_hal.outcome }}
         run: |
           TAG="$HAL_RELEASE_TAG"
-          FILES=()
-          for f in \
-            /mnt/habuild/out_release/guacamole-hybris-hal-base.tar.zst \
-            /mnt/habuild/out_release/hybris-boot.img \
-            /mnt/habuild/out_release/hybris_hal_build.log \
-            /mnt/habuild/out_release/repo_sync.log; do
-            [ -f "$f" ] && FILES+=("$f")
-          done
-          [ "${#FILES[@]}" -eq 0 ] && exit 0
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${FILES[@]}" --clobber
-          else
-            gh release create "$TAG" "${FILES[@]}" \
-              --title "Guacamole Hybris HAL Base ($TAG)" \
-              --notes "Automated Phase 4 hybris-hal + droidmedia build artifact and logs (supports pure-SSH trigger on branch build/hal-base)."
+          candidates=("$GITHUB_WORKSPACE/repo_sync.log" "$GITHUB_WORKSPACE/hybris_hal_build.log")
+          if [ "$HAL_PACKAGE_OUTCOME" = success ]; then
+            candidates+=(/mnt/habuild/out_release/guacamole-hybris-hal-base.tar.zst /mnt/habuild/out_release/hybris-boot.img)
           fi
+          files=()
+          for f in "${candidates[@]}"; do
+            if [ -f "$f" ] && [ -s "$f" ]; then files+=("$f"); fi
+          done
+          if [ "${#files[@]}" -eq 0 ]; then exit 0; fi
+
+          if ! gh release view --repo "$GITHUB_REPOSITORY" -- "$TAG" >/dev/null 2>&1; then
+            # The built-in token can create the stable tag on the default branch.
+            if gh release create --repo "$GITHUB_REPOSITORY" --target "$RELEASE_TARGET" \
+              --title "Guacamole Hybris HAL Base ($TAG)" \
+              --notes "Automated Phase 4 hybris-hal + droidmedia build and logs. Build commit: $GITHUB_SHA." \
+              -- "$TAG" "${files[@]}"; then
+              exit 0
+            fi
+            # A concurrent run may have created the release after the first lookup.
+            gh release view --repo "$GITHUB_REPOSITORY" -- "$TAG" >/dev/null
+          fi
+          gh release upload --repo "$GITHUB_REPOSITORY" --clobber -- "$TAG" "${files[@]}"
+
+      - name: Upload HAL Build Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hybris-hal-logs-${{ github.run_attempt }}
+          path: |
+            repo_sync.log
+            hybris_hal_build.log
+          if-no-files-found: warn
