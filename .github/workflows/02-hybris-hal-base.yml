@@ -22,6 +22,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: stage2-hybris-hal-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-hybris-hal:
     runs-on: ubuntu-22.04
@@ -63,10 +67,15 @@ jobs:
             hybris-hal-${{ env.HYBRIS_BRANCH }}-
 
       - name: Install Host Repo & Container Tools
+        timeout-minutes: 10
         run: |
-          sudo apt-get update
-          sudo apt-get install -y curl git python3 python-is-python3 zstd pigz
-          sudo curl -sL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install -y --no-install-recommends \
+            -o Dpkg::Options::="--force-confdef" \
+            -o Dpkg::Options::="--force-confold" \
+            curl git python3 python-is-python3 zstd pigz
+          sudo curl -fsSL --retry 5 --retry-delay 5 --connect-timeout 30 --max-time 120 \
+            https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
           sudo chmod +x /usr/local/bin/repo
 
       - name: Repo Init & Shallow Sync (No --fetch-submodules!)
