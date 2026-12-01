@@ -35,7 +35,7 @@ jobs:
       - name: Maximize Build Space (~105GB+ LVM Merge + 8GB Swap)
         uses: easimon/maximize-build-space@v10
         with:
-          root-reserve-mb: 8192
+          root-reserve-mb: 14336
           swap-size-mb: 8192
           remove-dotnet: 'true'
           remove-android: 'true'
@@ -123,6 +123,10 @@ jobs:
           apply_dir "/mnt/habuild/android/device/oneplus/sm8150-common" "$GITHUB_WORKSPACE/patches/device"
           apply_dir "/mnt/habuild/android/hybris/hybris-boot" "$GITHUB_WORKSPACE/patches/hybris"
 
+          # 补丁已应用完毕，移除 .repo 元数据目录释放 ~25-30GB 空间给 out/ 编译产物
+          rm -rf /mnt/habuild/android/.repo
+          df -h
+
       - name: Build hybris-hal & droidmedia as Non-Root builder inside Ubuntu 20.04
         shell: bash
         run: |
@@ -136,12 +140,14 @@ jobs:
             ubuntu:20.04 bash -c '
               set -euo pipefail
               export DEBIAN_FRONTEND=noninteractive
-              apt-get update && apt-get install -y \
-                bc bison build-essential ccache curl flex g++-multilib gcc-multilib git \
-                gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev \
-                liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libxml2 \
-                libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip \
-                zlib1g-dev python3 python-is-python3 openjdk-11-jdk sudo kmod cpio
+              apt-get update && apt-get install -y --no-install-recommends \
+                ca-certificates bc bison build-essential ccache curl flex g++-multilib gcc-multilib git \
+                gnupg gperf lib32ncurses5-dev lib32readline-dev lib32z1-dev \
+                liblz4-tool libncurses5 libncurses5-dev libssl-dev libxml2 \
+                libxml2-utils lzop rsync schedtool squashfs-tools xsltproc zip \
+                zlib1g-dev python3 python-is-python3 openjdk-11-jdk-headless sudo kmod cpio
+              apt-get clean
+              rm -rf /var/lib/apt/lists/*
 
               # Android 11 Soong 要求非 root 用户且必须设置 USER 环境变量
               groupadd -f -g "$HOST_GID" builder
@@ -158,6 +164,7 @@ jobs:
                 export USE_CCACHE=1
                 export CCACHE_DIR=/ccache
                 export JAVA_HOME=/usr/lib/jvm/java-11-openjdk-amd64
+                ccache -M 8G
                 cd /android
                 source build/envsetup.sh
                 lunch lineage_guacamole-userdebug

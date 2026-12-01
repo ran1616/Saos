@@ -44,9 +44,9 @@
 - [ ] **T1.6** 克隆 `references/` 全部 6+ 个对标成功案例仓库
 
 ### Phase 2：源码同步与 Blobs 提取（见 [02-phase2-3-source-sync-kernel-and-sar.md](./docs/02-phase2-3-source-sync-kernel-and-sar.md)）
-- [ ] **T2.1** 初始化 `mer-hybris/android` (`hybris-18.1`，未加 `--fetch-submodules`)
+- [x] **T2.1** 初始化 `mer-hybris/android` (`hybris-18.1`，未加 `--fetch-submodules`)（Run `46550752647` 已云端实测通过）
 - [x] **T2.2** 编写 `.repo/local_manifests/guacamole.xml`（已核对 `hybris-18.1` 清单、`lineage.dependencies`、`TheMuppets` `lineage-18.1` 及 `slimming-hybris-18.1.xml`）
-- [ ] **T2.3** 完成 `repo sync` 并验证 `vendor/oneplus/guacamole` 与 `sm8150-common` Blobs 完整无缺
+- [x] **T2.3** 完成 `repo sync` 并验证 `vendor/oneplus/guacamole` 与 `sm8150-common` Blobs 完整无缺（Run `46550752647` Step 7 & Step 8 补丁全部零报错通过）
 
 ### Phase 3：骁龙 855 内核补丁与 A/B SAR 改造（见 [02-phase2-3-source-sync-kernel-and-sar.md](./docs/02-phase2-3-source-sync-kernel-and-sar.md)）
 - [x] **T3.1** 定位 `BoardConfigCommon.mk` 中真实内核 `defconfig` 路径
@@ -113,3 +113,4 @@
 | 2026-11-30 / CI-1 | `C1.4`, `T3.6` | `ci-kernel-latest` (`kernel_build.log`, `mer_kernel_check.log`) | 云端 `01-kernel-check-and-build.yml` 首次运行即全部绿灯通过：`mer_verify_kernel_config` 0 errors / 0 failures；14,576 行内核编译日志零报错，成功产出 `Image-dtb`、`.dtbo` 叠加层及内核模块。下一步推进 Milestone 2 Pre-Flight 审计。 |
 | 2026-11-30 / M2-Pre | `T2.2` | `manifests/slimming-hybris-18.1.xml`, `.github/workflows/02-hybris-hal-base.yml`, `.github/workflows/03-sfos-packages-and-rootfs.yml` | 核实 `TheMuppets/proprietary_vendor_oneplus` (`lineage-18.1`) 公开可用且含 `guacamole`/`sm8150-common`；修正 `slimming-hybris-18.1.xml` 中 12 条上游不存在的 `<remove-project>`；在 `02` 补齐 `droid-hal-device.inc` 所需的 Android 头文件目录归档；在 `03` 移除无效 `--non-interactive` 并修复 `yes` SIGPIPE `pipefail` 问题。准备推送 `build/hal-base` 触发 Stage 2。 |
 | 2026-12-01 / M2-Fix | `C1.5` 修复 | `.github/workflows/02-hybris-hal-base.yml` | 唯一固定 SHA 的 AOSP gas 仓浅拉取通过。推送触发默认启用裁剪，浅同步失败后定向低并发重试，双写日志并输出磁盘用量及末尾 100 行。Release 显式指定仓库与默认分支目标，复用同名 Release，过滤空文件，Actions Artifacts 兜底。`actionlint` 返回 0，云端尚未重跑，未执行 `git push`。 |
+| 2026-12-01 / CI-2 | `T2.1`, `T2.3` | `46550752647`, `.github/workflows/02-hybris-hal-base.yml` | Run `46550752647` 证实 Step 7 `repo sync` 与 Step 8 4 份补丁全部成功；Step 9 因 `/` 仅剩 1.3GB 触发 `dpkg` `No space left on device`。已将 `root-reserve-mb` 增至 `14336`，在 Step 8 后删除 `.repo` 释放 ~25–30GB 给 `out/`，并改为 `--no-install-recommends` 精简容器包且限制 `ccache -M 8G`。准备重推 `build/hal-base`。 |
