@@ -155,7 +155,7 @@ jobs:
               chown -R builder:builder /ccache
 
               su -m builder -c "
-                set -euo pipefail
+                set -eo pipefail
                 export USER=builder
                 export LOGNAME=builder
                 export HOME=/home/builder
