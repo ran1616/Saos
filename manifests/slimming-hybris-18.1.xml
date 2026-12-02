@@ -1,15 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Verified Slimming Manifest for mer-hybris/android (hybris-18.1)
-  说明：已与上游 hybris-18.1 default.xml 及 snippets/lineage.xml 逐条核对，
-  仅保留 100% 存在于上游清单中的 CTS / PDK / VTS 测试仓库，避免 repo sync 报不存在错误，
-  并保留全部 Soong / Android.bp 依赖与工具链。
+  Optional slimming manifest for mer-hybris/android (hybris-18.1)
+  仅在手动构建时启用。保留 platform/cts、platform/test/vts-testcase/hal
+  和 platform/test/vts-testcase/fuzz，它们提供 Soong 全局解析需要的
+  cts_defaults、VtsHalDriverDefaults、VtsHalProfilerDefaults 和 vts_proto_fuzzer_default。
 -->
 <manifest>
-  <remove-project name="platform/cts" />
   <remove-project name="platform/pdk" />
-  <remove-project name="platform/test/vts-testcase/fuzz" />
-  <remove-project name="platform/test/vts-testcase/hal" />
   <remove-project name="platform/test/vts-testcase/hal-trace" />
   <remove-project name="platform/test/vts-testcase/kernel" />
   <remove-project name="platform/test/vts-testcase/nbu" />

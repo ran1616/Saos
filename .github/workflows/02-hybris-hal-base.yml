@@ -15,9 +15,9 @@ on:
         required: true
         default: "hal-base-hybris-18.1"
       use_slimming_manifest:
-        description: "Apply manifests/slimming-hybris-18.1.xml to save ~25-30GB"
+        description: "Apply the optional manifests/slimming-hybris-18.1.xml"
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: write
@@ -33,7 +33,7 @@ jobs:
     env:
       HYBRIS_BRANCH: ${{ inputs.hybris_branch || 'hybris-18.1' }}
       HAL_RELEASE_TAG: ${{ inputs.release_tag || 'hal-base-hybris-18.1' }}
-      USE_SLIMMING: ${{ (github.event_name == 'push' || inputs.use_slimming_manifest) && 'true' || 'false' }}
+      USE_SLIMMING: ${{ github.event_name == 'workflow_dispatch' && inputs.use_slimming_manifest && 'true' || 'false' }}
 
     steps:
       - name: Maximize Build Space (~105GB+ LVM Merge + 8GB Swap)
