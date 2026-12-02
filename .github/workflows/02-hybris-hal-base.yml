@@ -36,12 +36,12 @@ jobs:
       USE_SLIMMING: ${{ github.event_name == 'workflow_dispatch' && inputs.use_slimming_manifest && 'true' || 'false' }}
 
     steps:
-      - name: Maximize Build Space (~95GB+ LVM Merge + 10GB Swap)
+      - name: Maximize Build Space (~87GB+ LVM Merge + 8GB Swap)
         uses: easimon/maximize-build-space@v10
         with:
-          root-reserve-mb: 12288
-          temp-reserve-mb: 10240
-          swap-size-mb: 10240
+          root-reserve-mb: 10240
+          temp-reserve-mb: 8192
+          swap-size-mb: 8192
           remove-dotnet: 'true'
           remove-android: 'true'
           remove-haskell: 'true'
@@ -108,10 +108,11 @@ jobs:
           head -n 1 /usr/local/bin/repo
 
       - name: Repo Init & Shallow Sync (No --fetch-submodules!)
+        timeout-minutes: 35
         working-directory: /mnt/habuild/android
         run: |
           set -o pipefail
-          logs=("$GITHUB_WORKSPACE/repo_sync.log" /mnt/habuild/out_release/repo_sync.log)
+          logs=(/mnt/habuild/out_release/repo_sync.log)
           trap 'if (( $? != 0 )); then
             df -h 2>&1 | tee -a "${logs[@]}" || true
             tail -n 100 "${logs[0]}" || true
@@ -121,6 +122,8 @@ jobs:
             git config --global user.name "GitHub Actions Porter"
             git config --global user.email "actions@users.noreply.github.com"
             git config --global color.ui false
+            git config --global http.lowSpeedLimit 1000
+            git config --global http.lowSpeedTime 120
             repo init -u https://github.com/mer-hybris/android.git -b "$HYBRIS_BRANCH" --depth=1
             mkdir -p .repo/local_manifests
             cp "$GITHUB_WORKSPACE/manifests/guacamole.xml" .repo/local_manifests/guacamole.xml
@@ -179,7 +182,7 @@ jobs:
           docker run --rm \
             --log-driver=none \
             --memory=13g \
-            --memory-swap=22g \
+            --memory-swap=20g \
             -v /mnt/habuild/android:/android \
             -v /mnt/habuild/ccache:/ccache \
             -v /mnt/habuild/tmp:/tmp \
