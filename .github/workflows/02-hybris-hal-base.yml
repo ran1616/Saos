@@ -53,8 +53,9 @@ jobs:
 
       - name: Prepare HABUILD Directories & Inspect Disk/RAM
         run: |
-          sudo mkdir -p /mnt/habuild/android /mnt/habuild/ccache /mnt/habuild/out_release
+          sudo mkdir -p /mnt/habuild/android /mnt/habuild/ccache /mnt/habuild/out_release /mnt/habuild/tmp
           sudo chown -R "$USER:$USER" /mnt/habuild
+          chmod 1777 /mnt/habuild/tmp
           df -h
           free -h
 
@@ -115,8 +116,14 @@ jobs:
           fi
           df -h 2>&1 | tee -a "${logs[@]}"
 
-      - name: Apply Guacamole Patches (kernel / device / hybris)
+      - name: Apply Hybris & Guacamole Patches (hybris-patches / kernel / device / hybris)
         run: |
+          # 先应用 mer-hybris 官方 hybris-18.1 补丁（含 bionic/system/core 与 Soong cpio 白名单）
+          if [ -x /mnt/habuild/android/hybris-patches/apply-patches.sh ]; then
+            cd /mnt/habuild/android
+            bash hybris-patches/apply-patches.sh --mb
+          fi
+
           apply_dir() {
             TARGET_DIR="$1"
             PATCH_DIR="$2"
@@ -144,6 +151,7 @@ jobs:
           docker run --rm \
             -v /mnt/habuild/android:/android \
             -v /mnt/habuild/ccache:/ccache \
+            -v /mnt/habuild/tmp:/tmp \
             -e HOST_UID="$HOST_UID" \
             -e HOST_GID="$HOST_GID" \
             ubuntu:20.04 bash -c '
@@ -170,6 +178,8 @@ jobs:
                 export HOME=/home/builder
                 export HOSTNAME=habuild
                 export LC_ALL=C
+                export TMPDIR=/tmp
+                export PORT_ARCH=aarch64
                 export USE_CCACHE=1
                 export CCACHE_DIR=/ccache
                 export JAVA_HOME=/usr/lib/jvm/java-11-openjdk-amd64
