@@ -8,6 +8,13 @@
   <!-- mer-hybris snippets/lineage.xml 注释掉了 devicesettings，但 hardware/oneplus (KeyHandler/doze) 依赖 org.lineageos.settings.resources -->
   <project path="packages/resources/devicesettings" name="LineageOS/android_packages_resources_devicesettings" remote="github" revision="lineage-18.1" />
 
+  <!-- mer-hybris/android (hybris-18.1) 上游清单未包含 libhybris（传统由 HADK 手动 clone 到 external/libhybris），
+       而 hybris/hybris-boot 的 hybris-hal 目标依赖 libui_compat_layer、libhwc2_compat_layer(_32) 等
+       compat 层模块（定义于本仓库 compat/{ui,hwc2,camera,input,media,surface_flinger}/Android.mk，Kati 全树扫描可见）。
+       锁定 master 快照 7079712a（与 libhybris/libhybris 最新提交一致；.gitmodules 为空、无 submodule，
+       与 repo sync 的 no-fetch-submodules 参数兼容），防止上游后续 Android 15/16 适配改动漂移破坏 18.1 构建。 -->
+  <project path="external/libhybris" name="sailfishos-mirror/libhybris" remote="github" revision="7079712a42ea2754adf747e70c6cc75764c8596e" />
+
   <!-- 上游 main 分支已于 2025-03-30 (091983e) 将 Android.mk 改名为 os_pickup.mk，导致 linkfile 悬空；锁定到改名前的父提交 -->
   <remove-project name="LineageOS/android_external_chromium-webview_patches" />
   <project path="external/chromium-webview/patches" name="LineageOS/android_external_chromium-webview_patches" remote="github" revision="aa2678069d83bc7984ae8c50e473de8db2970f8b">

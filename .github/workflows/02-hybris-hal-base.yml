@@ -217,7 +217,8 @@ jobs:
             frameworks/native/libs/nativebase \
             external/kernel-headers \
             external/libnfc-nxp \
-            external/droidmedia; do
+            external/droidmedia \
+            external/libhybris; do
             [ -e "$p" ] && PACK_PATHS+=("$p")
           done
           tar --exclude=".git" --exclude="*.o" -I "zstd -T0 -6" \
