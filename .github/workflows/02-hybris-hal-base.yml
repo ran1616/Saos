@@ -36,11 +36,12 @@ jobs:
       USE_SLIMMING: ${{ github.event_name == 'workflow_dispatch' && inputs.use_slimming_manifest && 'true' || 'false' }}
 
     steps:
-      - name: Maximize Build Space (~105GB+ LVM Merge + 8GB Swap)
+      - name: Maximize Build Space (~95GB+ LVM Merge + 10GB Swap)
         uses: easimon/maximize-build-space@v10
         with:
-          root-reserve-mb: 14336
-          swap-size-mb: 8192
+          root-reserve-mb: 12288
+          temp-reserve-mb: 10240
+          swap-size-mb: 10240
           remove-dotnet: 'true'
           remove-android: 'true'
           remove-haskell: 'true'
@@ -176,6 +177,9 @@ jobs:
           HOST_UID=$(id -u)
           HOST_GID=$(id -g)
           docker run --rm \
+            --log-driver=none \
+            --memory=13g \
+            --memory-swap=22g \
             -v /mnt/habuild/android:/android \
             -v /mnt/habuild/ccache:/ccache \
             -v /mnt/habuild/tmp:/tmp \
@@ -210,13 +214,14 @@ jobs:
                 export USE_CCACHE=1
                 export CCACHE_DIR=/ccache
                 export JAVA_HOME=/usr/lib/jvm/java-11-openjdk-amd64
-                ccache -M 8G
+                export _JAVA_OPTIONS=-Xmx4g
+                ccache -M 6G
                 cd /android
                 source build/envsetup.sh
                 lunch lineage_guacamole-userdebug
-                make -j\$(nproc) hybris-hal droidmedia
+                make -j3 hybris-hal droidmedia
               "
-            ' 2>&1 | tee "$GITHUB_WORKSPACE/hybris_hal_build.log" /mnt/habuild/out_release/hybris_hal_build.log
+            ' 2>&1 | tee /mnt/habuild/out_release/hybris_hal_build.log
 
       - name: Package HAL Base Archive for Phase 5/6
         id: package_hal
@@ -262,7 +267,7 @@ jobs:
           HAL_PACKAGE_OUTCOME: ${{ steps.package_hal.outcome }}
         run: |
           TAG="$HAL_RELEASE_TAG"
-          candidates=("$GITHUB_WORKSPACE/repo_sync.log" "$GITHUB_WORKSPACE/hybris_hal_build.log")
+          candidates=(/mnt/habuild/out_release/repo_sync.log /mnt/habuild/out_release/hybris_hal_build.log)
           if [ "$HAL_PACKAGE_OUTCOME" = success ]; then
             candidates+=(/mnt/habuild/out_release/guacamole-hybris-hal-base.tar.zst /mnt/habuild/out_release/hybris-boot.img)
           fi
@@ -291,6 +296,6 @@ jobs:
         with:
           name: hybris-hal-logs-${{ github.run_attempt }}
           path: |
-            repo_sync.log
-            hybris_hal_build.log
+            /mnt/habuild/out_release/repo_sync.log
+            /mnt/habuild/out_release/hybris_hal_build.log
           if-no-files-found: warn
