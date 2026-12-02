@@ -70,14 +70,41 @@ jobs:
       - name: Install Host Repo & Container Tools
         timeout-minutes: 10
         run: |
-          sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install -y --no-install-recommends \
-            -o Dpkg::Options::="--force-confdef" \
-            -o Dpkg::Options::="--force-confold" \
-            curl git python3 python-is-python3 zstd pigz
-          sudo curl -fsSL --retry 5 --retry-delay 5 --connect-timeout 30 --max-time 120 \
+          missing_pkgs=()
+          command -v curl >/dev/null 2>&1 || missing_pkgs+=(curl)
+          command -v git >/dev/null 2>&1 || missing_pkgs+=(git)
+          command -v python3 >/dev/null 2>&1 || missing_pkgs+=(python3)
+          command -v zstd >/dev/null 2>&1 || missing_pkgs+=(zstd)
+          command -v pigz >/dev/null 2>&1 || missing_pkgs+=(pigz)
+
+          if (( ${#missing_pkgs[@]} > 0 )); then
+            echo "Installing missing host tools via Ubuntu core APT sources only: ${missing_pkgs[*]}"
+            sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get \
+              -o Dir::Etc::sourceparts="-" \
+              -o Acquire::http::Timeout=15 \
+              -o Acquire::https::Timeout=15 \
+              -o Acquire::Retries=3 \
+              update
+            sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get \
+              -o Dir::Etc::sourceparts="-" \
+              -o Acquire::http::Timeout=15 \
+              -o Acquire::https::Timeout=15 \
+              -o Acquire::Retries=3 \
+              -o Dpkg::Options::="--force-confdef" \
+              -o Dpkg::Options::="--force-confold" \
+              install -y --no-install-recommends "${missing_pkgs[@]}"
+          else
+            echo "Host tools (curl/git/python3/zstd/pigz) already pre-installed; skipping apt-get."
+          fi
+
+          if ! command -v python >/dev/null 2>&1; then
+            sudo ln -sf "$(command -v python3)" /usr/local/bin/python
+          fi
+
+          sudo curl -fsSL --retry 5 --retry-delay 5 --connect-timeout 20 --max-time 60 \
             https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
           sudo chmod +x /usr/local/bin/repo
+          head -n 1 /usr/local/bin/repo
 
       - name: Repo Init & Shallow Sync (No --fetch-submodules!)
         working-directory: /mnt/habuild/android
