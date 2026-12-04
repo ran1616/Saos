@@ -262,6 +262,7 @@ jobs:
             build/core \
             bionic/libc/include \
             bionic/libc/private \
+            bionic/libc/kernel/uapi/linux/sync_file.h \
             system/core \
             system/tools/mkbootimg \
             system/media \

@@ -167,6 +167,21 @@ jobs:
             rm -rf external/libhybris
           fi
 
+          # Run #9 教训：--mw 编译 libhybris 时 libsync/sync.c:27 报
+          # linux/sync_file.h: No such file or directory。extract-headers.sh
+          # 270-272 行仅当 bionic/libc/kernel/uapi/linux/sync_file.h 存在时才把它
+          # 提取进 droid-headers/linux/，而 Stage 2 PACK_PATHS 只打包了
+          # bionic/libc/include 与 bionic/libc/private（漏 bionic/libc/kernel）。
+          # 此处从 LineageOS bionic pinned commit 补齐该头文件（02 的 PACK_PATHS
+          # 已同步补上供未来归档；归档带上后本块自动跳过）。
+          if [ ! -f bionic/libc/kernel/uapi/linux/sync_file.h ]; then
+            mkdir -p bionic/libc/kernel/uapi/linux
+            curl -fsSL \
+              https://raw.githubusercontent.com/LineageOS/android_bionic/96c1db7b9d601c31d103389cac074a6cce0d7633/libc/kernel/uapi/linux/sync_file.h \
+              -o bionic/libc/kernel/uapi/linux/sync_file.h
+          fi
+          grep -q SYNC_IOC_FILE_INFO bionic/libc/kernel/uapi/linux/sync_file.h
+
           mkdir -p rpm hybris
 
           [ -d "$GITHUB_WORKSPACE/rpm" ] && cp -r "$GITHUB_WORKSPACE/rpm/"* rpm/ || true
