@@ -272,8 +272,7 @@ jobs:
             frameworks/native/libs/nativebase \
             external/kernel-headers \
             external/libnfc-nxp \
-            external/droidmedia \
-            external/libhybris; do
+            external/droidmedia; do
             [ -e "$p" ] && PACK_PATHS+=("$p")
           done
           # 体积控制（GitHub Releases 单文件上限 2GB；Run #14 实测归档 308.2MB，余量 ~6.5x）：

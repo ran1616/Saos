@@ -158,6 +158,15 @@ jobs:
               out/target/product/guacamole/apex/com.android.runtime/lib64/bionic/libc.so
           fi
 
+          # Run #8 教训：Stage 2 归档携带 Android C 源码树 external/libhybris（无
+          # rpm/libhybris.spec），而 util.sh buildmw() 优先检测 $ANDROID_ROOT/external/
+          # libhybris——存在即误把 C 源码树当 RPM 打包源，报
+          # "sed: can't read rpm/libhybris.spec"。此处移除无 spec 的 C 源码树，
+          # 让 buildmw() 改为克隆 mer-hybris/libhybris 到 hybris/mw/libhybris。
+          if [ -d external/libhybris ] && [ ! -f external/libhybris/rpm/libhybris.spec ]; then
+            rm -rf external/libhybris
+          fi
+
           mkdir -p rpm hybris
 
           [ -d "$GITHUB_WORKSPACE/rpm" ] && cp -r "$GITHUB_WORKSPACE/rpm/"* rpm/ || true
@@ -226,7 +235,7 @@ jobs:
               # droid-hal-guacamole.log 等构建日志来不及复制到 /output。EXIT trap
               # 保证 $ANDROID_ROOT 下（depth 3）的 *.log 无论成败总是落盘 /output。
               copy_logs_to_output() {
-                find "$ANDROID_ROOT" -maxdepth 3 -name "*.log" -type f \
+                find "$ANDROID_ROOT" -maxdepth 4 -name "*.log" -type f \
                   -exec cp {} /output/ \; 2>/dev/null || true
               }
               trap copy_logs_to_output EXIT
@@ -324,7 +333,6 @@ jobs:
                   ) || true
                 fi
               }
-              tag_local_tree "$ANDROID_ROOT/external/libhybris" "0.0.5.1"
               tag_local_tree "$ANDROID_ROOT/external/droidmedia" "0.0.5.1"
 
               # Run #5 教训：droid-hal-device.inc 调 build/make/tools/fs_config/
@@ -344,19 +352,22 @@ jobs:
 
               ./rpm/dhd/helpers/build_packages.sh --droid-hal
               ./rpm/dhd/helpers/build_packages.sh --configs
-              # 非交互执行 --mw，使用 { yes || true; } 防止 set -o pipefail 下 SIGPIPE(141) 误判失败
-              { yes || true; } | ./rpm/dhd/helpers/build_packages.sh --mw
+              # Run #8 教训：buildmw() 非交互时应答 all（清除 BUILDMW_ASK 后续全部跳过
+              # 交互）；echo all 输出一行 all 后正常 EOF，规避 yes 洪泛 stdin 与 SIGPIPE。
+              echo all | ./rpm/dhd/helpers/build_packages.sh --mw
               ./rpm/dhd/helpers/build_packages.sh --gg
               ./rpm/dhd/helpers/build_packages.sh --version
               ./rpm/dhd/helpers/build_packages.sh --mic
 
               # mic 产物落点：--outdir=SailfishOS-<flavour>-<release>-<device>/（fs 镜像目录）与
               # --pack-to=sfe-<device>-<release>.tar.bz2（$ANDROID_ROOT 下）；两者都收集。
+              # community_adaptation=1 时 mic 输出目录为 SailfishOScommunity-<release>-
+              # <device>（SailfishOS 后无连字符），故 glob 用 SailfishOS*（不带 -）。
               # 各子命令日志分布在 $ANDROID_ROOT、hybris/、external/*/、hybris/mw/*/ 下
               shopt -s nullglob
-              cp -r SailfishOS-*"$DEVICE"*/. /output/ 2>/dev/null || true
+              cp -r SailfishOS*"$DEVICE"*/. /output/ 2>/dev/null || true
               cp sfe-"$DEVICE"-*.tar.bz2 /output/ 2>/dev/null || true
-              find . -maxdepth 3 -name "*.log" -type f -exec cp {} /output/ \; 2>/dev/null || true
+              find . -maxdepth 4 -name "*.log" -type f -exec cp {} /output/ \; 2>/dev/null || true
             ' 2>&1 | tee /mnt/sfos_work/output/sfos_rpm_mic.log || docker_status=$?
 
           # Run #2 教训：容器内 mersdk(uid 100000) 写出的产物归 100000，宿主 runner(1001)
