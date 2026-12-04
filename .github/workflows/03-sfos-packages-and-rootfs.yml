@@ -165,21 +165,40 @@ jobs:
                 exit 1
               }
 
+              # Run #2 教训：宿主 runner(uid 1001) 建的 /android、/output 挂载进容器后
+              # 仍归 1001，mersdk(uid 100000) 无写权限，git init 与 build_packages.sh 写
+              # /android/external/libhybris/.git、/android/hybris/mw、/android/droid-local-repo
+              # 等全部 Permission denied。sudo 验证通过后立即把两挂载点归还当前用户。
+              sudo chown -R "$(id -u):$(id -g)" /android /output
+
               # Run #1 教训：mersdk 用户裸跑 zypper 无 root 权限必然失败（被 || true
               # 掩盖后 createrepo_c 等未装上，--mic 阶段 createrepo_c || die 才爆）。
               sudo zypper --non-interactive refresh || true
               sudo zypper --non-interactive install -y android-tools-hadk createrepo_c kmod cpio bsdtar || true
 
-              # 将容器内置的 SailfishOS-$RELEASE-aarch64 Target 映射为 $VENDOR-$DEVICE-$PORT_ARCH
+              # 将容器内置的 SailfishOS-$RELEASE-aarch64 Target 映射为 $VENDOR-$DEVICE-$PORT_ARCH。
+              # Run #2 诊断：sb2-config -l 仅见 SailfishOS-4.6.0.13-aarch64[.default]，
+              # oneplus-guacamole-aarch64 不存在；映射后必须打印现场核验。
               if ! sb2-config -l 2>/dev/null | grep -qx "$HADK_TARGET"; then
+                echo "mapping sb2 target: $SDK_TARGET -> $HADK_TARGET"
                 if [ -d "$HOME/.scratchbox2/$SDK_TARGET" ]; then
+                  rm -rf "$HOME/.scratchbox2/$HADK_TARGET"
                   cp -a "$HOME/.scratchbox2/$SDK_TARGET" "$HOME/.scratchbox2/$HADK_TARGET"
                   sed -i "s|$SDK_TARGET|$HADK_TARGET|g" "$HOME/.scratchbox2/$HADK_TARGET/sb2.config" 2>/dev/null || true
                 fi
                 if [ -d "/srv/mer/targets/$SDK_TARGET" ] && [ ! -e "/srv/mer/targets/$HADK_TARGET" ]; then
                   sudo ln -s "/srv/mer/targets/$SDK_TARGET" "/srv/mer/targets/$HADK_TARGET"
                 fi
+                # 原 SDK Target 为默认目标（sb2-config -l 带 .default 后缀）时，把映射出的
+                # $HADK_TARGET 一并设为默认，保证裸 sb2 调用也命中设备 Target。
+                if sb2-config -l 2>/dev/null | grep -qx "$SDK_TARGET.default"; then
+                  sb2-config -d "$HADK_TARGET" || true
+                fi
               fi
+              echo "--- ls -la ~/.scratchbox2 (after target mapping) ---"
+              ls -la "$HOME/.scratchbox2" 2>&1 || true
+              echo "--- sb2-config -l (after target mapping) ---"
+              sb2-config -l 2>&1 || true
 
               # HAL base 归档剔除了 .git；droid-hal-device.inc / build_packages.sh 的
               # mw 版本探测（libhybris、droidmedia）依赖 git describe --tags，
@@ -218,6 +237,11 @@ jobs:
               cp sfe-"$DEVICE"-*.tar.bz2 /output/ 2>/dev/null || true
               find . -maxdepth 3 -name "*.log" -type f -exec cp {} /output/ \; 2>/dev/null || true
             ' 2>&1 | tee /mnt/sfos_work/output/sfos_rpm_mic.log || docker_status=$?
+
+          # Run #2 教训：容器内 mersdk(uid 100000) 写出的产物归 100000，宿主 runner(1001)
+          # 的 upload-artifact 与 gh release upload 读取会 Permission denied。docker run
+          # 无论成败，先在宿主侧把 output 归还 runner，再做产物存在性判定与上传。
+          sudo chown -R "$USER:$USER" /mnt/sfos_work/output || true
 
           cp /mnt/sfos_work/downloads/hybris-boot.img /mnt/sfos_work/output/ \
             || echo "::warning::failed to copy hybris-boot.img into output/"
