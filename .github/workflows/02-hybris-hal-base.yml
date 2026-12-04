@@ -36,18 +36,25 @@ jobs:
       USE_SLIMMING: ${{ github.event_name == 'workflow_dispatch' && inputs.use_slimming_manifest && 'true' || 'false' }}
 
     steps:
-      - name: Maximize Build Space (~87GB+ LVM Merge + 8GB Swap)
-        uses: easimon/maximize-build-space@v10
-        with:
-          root-reserve-mb: 10240
-          temp-reserve-mb: 8192
-          swap-size-mb: 8192
-          remove-dotnet: 'true'
-          remove-android: 'true'
-          remove-haskell: 'true'
-          remove-codeql: 'true'
-          remove-docker-images: 'true'
-          build-mount-path: '/mnt/habuild'
+      - name: Free Root Disk & Enable Native 8GB Swap (No LVM-on-loop)
+        run: |
+          sudo swapoff /mnt/swapfile 2>/dev/null || true
+          sudo rm -f /mnt/swapfile
+
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/.ghcup
+          sudo docker image prune -a -f >/dev/null 2>&1 || true
+
+          if ! sudo swapon --show=NAME | grep -qx /swapfile; then
+            sudo rm -f /swapfile
+            sudo fallocate -l 8G /swapfile
+            sudo chmod 600 /swapfile
+            sudo mkswap /swapfile
+            sudo swapon /swapfile
+          fi
+
+          df -h
+          free -h
 
       - name: Checkout Porting Workspace
         uses: actions/checkout@v4
