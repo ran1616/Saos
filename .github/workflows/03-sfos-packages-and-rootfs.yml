@@ -98,6 +98,14 @@ jobs:
           [ -f build/make/tools/fs_config/fs_config_generator.py ] \
             && chmod +x build/make/tools/fs_config/fs_config_generator.py
 
+          # Run #5 教训：fs_config_generator.py 的 shebang 为 #!/usr/bin/env python，
+          # 而 Sailfish 4.6.0.13 的 sb2 tooling/target 内只有 python3 没有 python，
+          # /usr/bin/env: python 直接报 No such file or directory。统一重写为
+          # python3（覆盖 build/make/tools/fs_config/ 与 system/core/mkbootimg/
+          # 下全部 python 脚本；目录缺失时 find 容错跳过，xargs -r 防空列表）。
+          find build/make/tools/fs_config system/core/mkbootimg -type f -name "*.py" 2>/dev/null \
+            | xargs -r sed -i '1s|^#!/usr/bin/env python$|#!/usr/bin/env python3|'
+
           mkdir -p rpm hybris
 
           [ -d "$GITHUB_WORKSPACE/rpm" ] && cp -r "$GITHUB_WORKSPACE/rpm/"* rpm/ || true
@@ -266,6 +274,21 @@ jobs:
               }
               tag_local_tree "$ANDROID_ROOT/external/libhybris" "0.0.5.1"
               tag_local_tree "$ANDROID_ROOT/external/droidmedia" "0.0.5.1"
+
+              # Run #5 教训：droid-hal-device.inc 调 build/make/tools/fs_config/
+              # fs_config_generator.py（shebang #!/usr/bin/env python），但 Sailfish
+              # 4.6.0.13 的容器 / tooling / target 内只有 python3 没有 python，
+              # /usr/bin/env: python 报 No such file or directory。三处兜底创建
+              # python -> python3 符号链接（仅当 python3 存在时；ln -sf 覆盖坏链接），
+              # sb2 执行时 target 的 /usr/bin 即 /srv/mer/targets/$SDK_TARGET/usr/bin
+              # （$HADK_TARGET 为其符号链接，同一路径）。
+              for _pydir in /usr/bin "/srv/mer/toolings/SailfishOS-${RELEASE}/usr/bin" "/srv/mer/targets/${SDK_TARGET}/usr/bin"; do
+                if [ -x "${_pydir}/python3" ]; then
+                  sudo ln -sf python3 "${_pydir}/python"
+                fi
+              done
+              echo "--- sb2 -t $HADK_TARGET python --version (pre-build check) ---"
+              sb2 -t "$HADK_TARGET" python --version
 
               ./rpm/dhd/helpers/build_packages.sh --droid-hal
               ./rpm/dhd/helpers/build_packages.sh --configs
