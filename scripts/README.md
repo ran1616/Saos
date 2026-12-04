@@ -1,8 +1,10 @@
-# scripts/ — 真机操作工具集（Phase 0 备份 / Phase 6 防砖刷机 / 首启诊断）
+# scripts/ — 真机操作工具集（Phase 0 备份 / Phase 6 防砖刷机 / 首启诊断 / Phase 7 硬件验收）
 
 > 对应文档：[01-phase0-1-env-backup-and-sdk.md](../docs/01-phase0-1-env-backup-and-sdk.md) ·
 > [05-phase6-rootfs-mic-ab-flashing-and-debug.md](../docs/05-phase6-rootfs-mic-ab-flashing-and-debug.md) ·
-> [09-human-operator-and-edl-unbrick.md](../docs/09-human-operator-and-edl-unbrick.md)
+> [09-human-operator-and-edl-unbrick.md](../docs/09-human-operator-and-edl-unbrick.md) ·
+> [06-phase7a-display-modem-wifi-audio.md](../docs/06-phase7a-display-modem-wifi-audio.md) ·
+> [07-phase7b-camera-motor-slider-sensors-udfps-ci.md](../docs/07-phase7b-camera-motor-slider-sensors-udfps-ci.md)
 >
 > 运行平台：`.ps1` 在 Windows PowerShell 5.1/7 宿主机；`.sh` 在 Sailfish OS 设备端（经 RNDIS/SSH）。
 
@@ -109,6 +111,49 @@ scp defaultuser@192.168.2.15:/tmp/guacamole-firstboot-diag-*.tar.gz .
 ```
 
 非 root 运行会警告但不退出（dmesg/journalctl/pstore 可能采集失败）。
+
+### 4. verify-guacamole-hardware.sh（Phase 7A/7B，T7.1–T7.7）
+
+在**手机端**运行的 Phase 7A/7B 硬件验收脚本（对应 docs/06、docs/07），逐子系统探测并输出
+PASS/WARN/FAIL 汇总表（含针对性修复提示）：
+
+- **T7.1** 显示：`panel0-backlight`（`max_brightness=1023` 10-bit 校验）、当前亮度、`mce` 服务与
+  `20hybris-led.ini` 映射、HWC2 节点（`/dev/dri/card0`、`/dev/kgsl-3d0`）、Lipstick 用户会话、90Hz 面板 mode；
+- **T7.2** 基带：QMI 守护链（`qrtr-ns`/`pd-mapper`/`rmt_storage`/`tftp_server`/`per_mgr`/`qcrild`）、
+  `firmware_mnt`/`persist` 挂载、`ofono` 服务、双卡 `/ril_0`/`/ril_1` 注册与三份 dual-SIM 配置；
+- **T7.3** 无线：`qca_cld3_wlan.ko` / `boot_wlan` 触发源、`wlan-module-load.service`、`wlan0` 网卡与固件加载、
+  `bluebinder`、`bt_firmware`、BT HAL 进程；
+- **T7.4** 音频：`droid_card.primary` 与 `sink.primary_output`（`pulseaudio-modules-droid-hidl`）；
+- **T7.5** 弹出前摄：`oneplus-popup-camera.service`、电机 sysfs（`vendor:motor_pl` 的 `direction`/`enable`/`position`）、
+  IIO 加速度计（自由落体保护）、`droidcamsrc` 元素；
+- **T7.6** 三段式滑块 `tri-state-key/state`、`oneplus-tristate-slider` 桥接进程、DT2W
+  `/proc/touchpanel/double_tap_enable` 与 `20-doubletap-guacamole.ini`；
+- **T7.7** AW8697 振动器（`/sys/class/leds/vibrator`）、`ngfd`、`sensorfwd`、GNSS HAL 与 `gps.conf`、
+  电池 `capacity`/`status`/`current_now`。
+
+```bash
+# 宿主机上传（RNDIS，手机 IP 192.168.2.15）
+scp scripts/verify-guacamole-hardware.sh defaultuser@192.168.2.15:/tmp/
+
+# 登录运行（默认人类可读表格；脚本会尝试 devel-su 自提权）
+ssh defaultuser@192.168.2.15 'devel-su bash /tmp/verify-guacamole-hardware.sh'
+
+# 机器可读 JSON（信息走 stderr，JSON 走 stdout）
+ssh defaultuser@192.168.2.15 'devel-su bash /tmp/verify-guacamole-hardware.sh' --json
+
+# 额外执行一次弹出电机升降测试（唯一写入路径，且只经守护进程命令文件
+# /run/oneplus-popup-motor.cmd，绝不直接写电机 sysfs）
+ssh defaultuser@192.168.2.15 'devel-su bash /tmp/verify-guacamole-hardware.sh' --test-motor
+```
+
+安全行为：
+
+- **默认 100% 只读**——只 `cat` sysfs / 查 `systemctl is-active` / D-Bus 查询（`org.ofono.Manager.GetModems`、
+  `com.nokia.mce.get_display_status`），不写任何节点；
+- `--test-motor` 是唯一可选写入路径，且只写 `/run/oneplus-popup-motor.cmd`，由
+  `oneplus-popup-camera-helper.py` 守护进程（带 0.85s 单次行程超时与退出自动收回保护）执行；
+- 退出码：`0` 无 FAIL；`2` 存在 FAIL（WARN 不影响）；
+- 非 root 运行会尝试 `devel-su` 自提权重跑，失败则降级继续（dmesg/journalctl/pactl 可能不完整）。
 
 ---
 
