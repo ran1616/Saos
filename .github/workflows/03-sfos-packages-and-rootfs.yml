@@ -206,6 +206,19 @@ jobs:
             echo "FATAL: pinned droid-hal-configs d160990e droid-configs.inc still requires pulseaudio >= 15 (Sailfish 5.0 bump leaked in; Sailfish 4.6.0.13 ships PulseAudio 14.2)" >&2
             exit 1
           fi
+          # Run #13 教训：上游 mer-hybris/droid-hal-configs 的
+          # droid-configs-device/sparse/etc/ofono/binder.conf 同样提供
+          # /etc/ofono/binder.conf（与官方 ofono-configs-binder-1.1.15 相同的
+          # 默认 slot1 配置），而 droid-configs.inc 先拷贝 droid-configs-device/sparse
+          # 再拷贝 ./sparse，导致 --mic 771 包 RPM 事务检查中 droid-config-guacamole
+          # 与 ofono-configs-binder 报唯一 1 个文件冲突。删除上游该文件，让官方
+          # ofono-configs-binder 独占 /etc/ofono/binder.conf，我们的
+          # sparse/etc/ofono/binder.d/dual-sim.conf 继续干净扩展默认配置（双 SIM）。
+          rm -f hybris/droid-configs/droid-configs-device/sparse*/etc/ofono/binder.conf
+          if [ -e hybris/droid-configs/droid-configs-device/sparse/etc/ofono/binder.conf ]; then
+            echo "FATAL: upstream droid-hal-configs droid-configs-device/sparse/etc/ofono/binder.conf still present after removal (would conflict with ofono-configs-binder in --mic)" >&2
+            exit 1
+          fi
           if [ -d hybris/droid-hal-version-guacamole ] && [ ! -d hybris/droid-hal-version-guacamole/droid-hal-version/.git ]; then
             rm -rf hybris/droid-hal-version-guacamole/droid-hal-version
             git clone --depth=1 https://github.com/mer-hybris/droid-hal-version.git hybris/droid-hal-version-guacamole/droid-hal-version
