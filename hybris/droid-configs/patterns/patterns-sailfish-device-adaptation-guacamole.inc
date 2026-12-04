@@ -22,8 +22,12 @@ Requires: qtscenegraph-adaptation
 
 # Sensors & haptics
 Requires: hybris-libsensorfw-qt5
-Requires: ngfd-plugin-binder-vibrator
+Requires: ngfd-plugin-native-vibrator
+Requires: qt5-feedback-haptics-native-vibrator
 Requires: libngf-qt5-qtfeedback
+
+# Input
+Requires: qt5-plugin-generic-evdev
 
 # Audio (Android 11 必须使用 -hidl，不可用 -jb2q)
 Requires: pulseaudio-modules-droid
@@ -39,6 +43,7 @@ Requires: jolla-settings-networking-multisim
 Requires: bluebinder
 Requires: geoclue-provider-hybris-binder
 Requires: usb-moded
+Requires: rfkill
 
 # Notification LED
 Requires: mce-plugin-libhybris
