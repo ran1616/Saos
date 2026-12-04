@@ -189,9 +189,22 @@ jobs:
 
           # 自动拉取三大 mer-hybris 打包骨架子模块
           [ -d rpm/dhd ] || git clone --depth=1 https://github.com/mer-hybris/droid-hal-device.git rpm/dhd
+          # Run #11 教训：droid-hal-configs master 已面向 Sailfish 5.0，将
+          # droid-configs.inc 中 pulseaudio 依赖提升至 >= 15.0，而 Sailfish
+          # 4.6.0.13 仓库只有 PulseAudio 14.2，--version 阶段 zypper 直接报
+          # "nothing provides pulseaudio >= 15.0"。锁定该 bump 之前的最后
+          # 一个 commit d160990e06975e26aa581da3ce5744722e2f97c3（仅要求
+          # pulseaudio >= 11.1+git4）：--filter=blob:none --no-checkout 克隆
+          # 后显式 checkout（已存在 .git 时同样 re-checkout 保证幂等），并
+          # 断言 droid-configs.inc 不含 "pulseaudio >= 15"（含则 FATAL）。
           if [ -d hybris/droid-configs ] && [ ! -d hybris/droid-configs/droid-configs-device/.git ]; then
             rm -rf hybris/droid-configs/droid-configs-device
-            git clone --depth=1 https://github.com/mer-hybris/droid-hal-configs.git hybris/droid-configs/droid-configs-device
+            git clone --filter=blob:none --no-checkout https://github.com/mer-hybris/droid-hal-configs.git hybris/droid-configs/droid-configs-device
+          fi
+          git -C hybris/droid-configs/droid-configs-device checkout d160990e06975e26aa581da3ce5744722e2f97c3
+          if grep -q "pulseaudio >= 15" hybris/droid-configs/droid-configs-device/droid-configs.inc; then
+            echo "FATAL: pinned droid-hal-configs d160990e droid-configs.inc still requires pulseaudio >= 15 (Sailfish 5.0 bump leaked in; Sailfish 4.6.0.13 ships PulseAudio 14.2)" >&2
+            exit 1
           fi
           if [ -d hybris/droid-hal-version-guacamole ] && [ ! -d hybris/droid-hal-version-guacamole/droid-hal-version/.git ]; then
             rm -rf hybris/droid-hal-version-guacamole/droid-hal-version
@@ -367,11 +380,26 @@ jobs:
 
               ./rpm/dhd/helpers/build_packages.sh --droid-hal
               ./rpm/dhd/helpers/build_packages.sh --configs
+              # Run #11 教训：--configs 后 target 的 ssu 仍启用 OBS
+              # adaptation-community-common 仓库，--version 阶段 zypper 优先从该
+              # 仓库解析到 Sailfish 5.0 / GLIBC_2.38 版的
+              # mce-plugin-libhybris-1.15.3-1.4.1.bso.aarch64（本地 4.6.0.13
+              # 构建的 RPM 仓库优先级不占优），报 "nothing provides
+              # libc.so.6(GLIBC_2.38)(64bit)"。--configs 一旦构建完本地
+              # community-adaptation-localbuild，就必须禁用 OBS
+              # adaptation-community-common（ssu dr 失败无碍，例如未启用时），
+              # 并从生成的 kickstarts 中删除对应 repo 行，防止 --mic 阶段
+              # mic 解析时再次拉回该仓库。
+              sdk-assistant --non-interactive maintain "$HADK_TARGET" ssu dr adaptation-community-common || true
+              sed -i "/adaptation-community-common/d" "$ANDROID_ROOT/hybris/droid-configs/installroot/usr/share/kickstarts/"*.ks || true
               # Run #8 教训：buildmw() 非交互时应答 all（清除 BUILDMW_ASK 后续全部跳过
               # 交互）；echo all 输出一行 all 后正常 EOF，规避 yes 洪泛 stdin 与 SIGPIPE。
               echo all | ./rpm/dhd/helpers/build_packages.sh --mw
               ./rpm/dhd/helpers/build_packages.sh --gg
               ./rpm/dhd/helpers/build_packages.sh --version
+              # 诊断：--mic 前打印生成 kickstarts 的全部 repo 行，确认无
+              # adaptation-community-common 残留（Run #11 遗留观察点）。
+              grep ^repo "$ANDROID_ROOT/hybris/droid-configs/installroot/usr/share/kickstarts/"*.ks || true
               ./rpm/dhd/helpers/build_packages.sh --mic
 
               # mic 产物落点：--outdir=SailfishOS-<flavour>-<release>-<device>/（fs 镜像目录）与
