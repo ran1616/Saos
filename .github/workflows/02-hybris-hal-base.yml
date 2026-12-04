@@ -273,6 +273,10 @@ jobs:
             external/libhybris; do
             [ -e "$p" ] && PACK_PATHS+=("$p")
           done
+          # 体积控制（GitHub Releases 单文件上限 2GB；Run #14 实测归档 308.2MB，余量 ~6.5x）：
+          # 剔除 .git 与 *.cmd；*.o 为链接中间产物可安全剔除；vmlinux* 体积巨大且 Stage 3 不需要。
+          # 注意：*.a（如 KERNEL_OBJ/lib/built-in.a）与 *.ko 必须保留——droid-hal-device.inc
+          # 打包 droid-hal-kernel-modules / headers 时依赖 KERNEL_OBJ 内归档与模块产物，禁排 *.a。
           tar --exclude=".git" --exclude="*.o" --exclude="*.cmd" --exclude="vmlinux*" \
             -I "zstd -T0 -6" \
             -cf /mnt/habuild/out_release/guacamole-hybris-hal-base.tar.zst "${PACK_PATHS[@]}"
