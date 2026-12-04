@@ -127,6 +127,37 @@ jobs:
           find build/make/tools/fs_config system/core/mkbootimg system/tools/mkbootimg -type f -name "*.py" 2>/dev/null \
             | xargs -r sed -i '1s|^#!/usr/bin/env python$|#!/usr/bin/env python3|'
 
+          # Run #7 教训：Stage 2 PACK_PATHS 未含 out/target/product/guacamole/apex，
+          # 而 droid-hal-device.inc 的 android_version_major >= 11 分支在 %install 期望
+          # out/target/product/guacamole/apex/com.android.runtime/lib{,64}/bionic/libc.so
+          # 等 bionic 库。归档内的 system/apex/com.android.runtime.apex 是标准
+          # Android 11 ZIP（内含 ext4 apex_payload.img），此处以 python3 zipfile 解出
+          # payload，loop 只读挂载后整树 cp -a 拷入 apex/com.android.runtime/；子 shell
+          # + EXIT trap 保证无论成败都卸载挂载并清理临时目录。02 的 PACK_PATHS 已同步
+          # 补 out/.../apex，未来归档直接带目录时本块自动跳过。
+          if [ ! -f out/target/product/guacamole/apex/com.android.runtime/lib/bionic/libc.so ] \
+            && [ -f out/target/product/guacamole/system/apex/com.android.runtime.apex ]; then
+            (
+              set -e
+              _apex_tmp="$(mktemp -d)"
+              _apex_mnt="$_apex_tmp/apex_mnt"
+              _apex_dest=out/target/product/guacamole/apex/com.android.runtime
+              _apex_cleanup() {
+                sudo umount "$_apex_mnt" 2>/dev/null || true
+                rm -rf "$_apex_tmp"
+              }
+              trap _apex_cleanup EXIT
+              mkdir -p "$_apex_mnt" "$_apex_dest"
+              python3 -c "import zipfile; zipfile.ZipFile('out/target/product/guacamole/system/apex/com.android.runtime.apex').extract('apex_payload.img', '$_apex_tmp')"
+              sudo mount -o loop,ro "$_apex_tmp/apex_payload.img" "$_apex_mnt"
+              sudo cp -a "$_apex_mnt"/. "$_apex_dest"/
+              sudo umount "$_apex_mnt"
+            )
+            sudo chown -R "$USER:$USER" out/target/product/guacamole/apex/com.android.runtime
+            ls -la out/target/product/guacamole/apex/com.android.runtime/lib/bionic/libc.so \
+              out/target/product/guacamole/apex/com.android.runtime/lib64/bionic/libc.so
+          fi
+
           mkdir -p rpm hybris
 
           [ -d "$GITHUB_WORKSPACE/rpm" ] && cp -r "$GITHUB_WORKSPACE/rpm/"* rpm/ || true

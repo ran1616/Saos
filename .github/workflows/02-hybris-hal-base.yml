@@ -251,6 +251,7 @@ jobs:
             out/target/product/guacamole/system \
             out/target/product/guacamole/vendor \
             out/target/product/guacamole/root \
+            out/target/product/guacamole/apex \
             out/target/product/guacamole/obj/KERNEL_OBJ \
             out/target/product/guacamole/obj/ROOT/hybris-boot_intermediates \
             out/target/product/guacamole/obj/include \

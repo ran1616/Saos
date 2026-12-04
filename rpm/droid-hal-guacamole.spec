@@ -18,13 +18,31 @@
 # dtbo.img 已随内核构建产出，T6 阶段需刷写 dtbo_a
 %define enable_dtbo_update 1
 
-# root/ rsync 后残留的 Android 11 挂载点空目录无法归入主包 %files，
+# root/ rsync 后残留的 Android 11 挂载点/符号链接无法归入主包 %files，
 # 必须由 detritus 子包收纳，否则 rpmbuild 报 unpackaged files 错误。
-# 注意 /apex 不可列出：droid-hal-device.inc 的 Android 10-14 分支自带 %dir /apex
+# 18 条为 Run #7 rsync 日志（droid-hal-guacamole.log 309-349 行）实测 root/ 残留条目。
+# 注意：/apex 不可列出（droid-hal-device.inc 的 Android 10-14 分支自带 %dir /apex）；
+# /odm 不可列（_remove_cruft 仅在 /odm NOT in straggler_files 时才删除 /odm 及其
+# 内部 8 个符号链接）；/data、/default.prop、/dev、/proc、/sys、/res 恒不可列出。
 %define straggler_files \
-/vendor \
+/acct \
+/bugreports \
+/cache \
+/config \
+/d \
+/data_mirror \
+/debug_ramdisk \
 /linkerconfig \
-/odm
+/metadata \
+/mnt \
+/oem \
+/postinstall \
+/product \
+/sdcard \
+/storage \
+/system \
+/system_ext \
+/vendor
 
 # Adreno 640 (SM8150) EGL 兼容 quirk；
 # QCOM_BSP/QTI_BSP 由 droid-hal-device.inc 从 device/oneplus/*/BoardConfig*.mk 自动检测注入，勿重复定义
