@@ -258,6 +258,7 @@ jobs:
             hybris/hybris-boot \
             hybris/mer-kernel-check \
             build/make \
+            build/core \
             bionic/libc/include \
             bionic/libc/private \
             system/core \

@@ -84,6 +84,20 @@ jobs:
       - name: Prepare rpm/dhd, droid-configs-device & Executable Permissions
         run: |
           cd /mnt/sfos_work/android
+
+          # Run #4 教训：HAL base 归档只含 build/make，而 droid-hal-device.inc /
+          # mer_verify_kernel_config 以 ./build/core/version_defaults.mk 等路径引用
+          # （缺失时 android_version_major 为空、usergroupgen 报 android_id_count
+          # 未声明）。AOSP 源码树惯例 build/core -> make/core 符号链接，归档解包后
+          # 丢失，此处补建；同时确保 fs_config_generator.py 具备可执行位。
+          if [ -d build/make/core ] && [ ! -e build/core ]; then
+            ln -s make/core build/core
+          fi
+          [ -f build/make/tools/fs_config/fs_config_generator.py ] \
+            || echo "::warning::build/make/tools/fs_config/fs_config_generator.py missing from HAL base archive"
+          [ -f build/make/tools/fs_config/fs_config_generator.py ] \
+            && chmod +x build/make/tools/fs_config/fs_config_generator.py
+
           mkdir -p rpm hybris
 
           [ -d "$GITHUB_WORKSPACE/rpm" ] && cp -r "$GITHUB_WORKSPACE/rpm/"* rpm/ || true
