@@ -26,7 +26,7 @@
 - [ ] **C1.2** 验证 `ssh -T git@github.com` 认证通过，且 `git status` 确认 `.gitignore` 严格屏蔽 `backups/` 与 `*.img`
 - [x] **C1.3** 初始化本地 Git 仓库并推送至 GitHub `main`（本次执行前本地 `main` 与 `origin/main` 已对齐）
 - [x] **C1.4** 推送 `build/kernel` 跑通 `.github/workflows/01-kernel-check-and-build.yml` 并从 `ci-kernel-latest` 拉回日志（云端首次即通过：`mer_verify_kernel_config` 0 错 + `Image-dtb` & `.dtbo` 编译成功）
-- [ ] **C1.5** 推送 `build/hal-base` 跑通 `.github/workflows/02-hybris-hal-base.yml` 缓存底座到 `hal-base-hybris-18.1`
+- [x] **C1.5** 推送 `build/hal-base` 跑通 `.github/workflows/02-hybris-hal-base.yml` 缓存底座到 `hal-base-hybris-18.1`（Run `47242932046` 全绿：27580/27580 targets 100%，Release 已发布 `guacamole-hybris-hal-base.tar.zst` 308.2MB + `hybris-boot.img` 58.2MB）
 - [ ] **C1.6** 推送 `build/sfos-image` 跑通 `.github/workflows/03-sfos-packages-and-rootfs.yml` 并下载 `SLOT_a` 刷机包
 
 ### Phase 0：真机基线准备与宿主环境搭建（见 [01-phase0-1-env-backup-and-sdk.md](./docs/01-phase0-1-env-backup-and-sdk.md)）
@@ -55,26 +55,26 @@
 - [ ] **T3.4** 核实真机 `/dev/block/platform/soc/1d84000.ufshc/by-name/*` 块设备映射
 - [x] **T3.5** 编写 `hybris/hybris-boot/fixup-mountpoints` 的 `guacamole` 分支
 - [x] **T3.6** 核对 `dtbo.img` / `dtb` 打包与 `BoardConfig` cmdline 参数（云端 `01-kernel-check-and-build.yml` 已验证 `.dtbo` + `Image-dtb` 编译打包通过）
-- [ ] **T3.7** 独立编译 `make hybris-boot` 验证内核与 ramdisk 可成功生成 `hybris-boot.img`
+- [x] **T3.7** 独立编译 `make hybris-boot` 验证内核与 ramdisk 可成功生成 `hybris-boot.img`（Run `47242932046` 产出 `hybris-boot.img` 58.2MB）
 
 ### Phase 4：HABUILD 编译与 Android 11 服务裁剪（见 [03-phase4-hybris-hal-initrc-and-droidmedia.md](./docs/03-phase4-hybris-hal-initrc-and-droidmedia.md)）
-- [ ] **T4.1** 配置 `LC_ALL=C` 与 `lunch lineage_guacamole-userdebug`
-- [ ] **T4.2** 完成 `make -j$(nproc) hybris-hal droidmedia` 编译
+- [x] **T4.1** 配置 `LC_ALL=C` 与 `lunch lineage_guacamole-userdebug`（Run `47242932046` 云端已验证）
+- [x] **T4.2** 完成 `make -j$(nproc) hybris-hal droidmedia` 编译（Run `47242932046`：`make -j3` 27580/27580 targets 100%，01:35:13）
 - [ ] **T4.3** `unpack_bootimg` 检验 `hybris-boot.img` 内部 cmdline 与 `/init` 脚本
 - [ ] **T4.4** 裁剪 Android 冲突服务（禁用 `surfaceflinger`/`zygote`/`audioserver`/`netd`），确认保留高通 QMI 链与一加 `motor` HAL
 - [ ] **T4.5** 验证 Android 11 `/apex`、VNDK v30 与 `linkerconfig` 生成逻辑
-- [ ] **T4.6** 校验 `droidmedia` (`libdroidmedia.so` / `minisf`) 产物路径
+- [x] **T4.6** 校验 `droidmedia` (`libdroidmedia.so` / `minisf`) 产物路径（随 `out/.../system` 打入 `guacamole-hybris-hal-base.tar.zst`）
 - [ ] **T4.7** 归档 HABUILD 编译产物与内核补丁至 `patches/`
 
 ### Phase 5：Platform SDK RPM 打包与 `droid-config-guacamole`（见 [04-phase5-rpm-droid-configs-and-patterns.md](./docs/04-phase5-rpm-droid-configs-and-patterns.md)）
-- [ ] **T5.1** 初始化 `rpm/dhd`、`hybris/droid-configs`、`hybris/droid-hal-version-guacamole` 目录结构
-- [ ] **T5.2** 编写 `rpm/droid-hal-guacamole.spec`
-- [ ] **T5.3** 编写 `hybris/droid-configs/rpm/droid-config-guacamole.spec`
-- [ ] **T5.4** 编写 `sparse/usr/lib/udev/rules.d/999-droid-system.rules`
-- [ ] **T5.5** 编写槽位感知分区挂载脚本 `droid-mount-partitions.sh`（挂载 `vendor`、`modem`、`dsp`、`bluetooth`、`persist`）
-- [ ] **T5.6** 编写图形环境变量 `droid-hal-device.conf` 与 USB UDC (`a600000.dwc3`) 配置
-- [ ] **T5.7** 编写 `patterns/jolla-hw-adaptation-guacamole.yaml` 与 `jolla-configuration-guacamole.yaml`
-- [ ] **T5.8** 编写 `droid-hal-version-guacamole.spec`
+- [x] **T5.1** 初始化 `rpm/dhd`、`hybris/droid-configs`、`hybris/droid-hal-version-guacamole` 目录结构（spec/`patterns/*.inc`/`sparse/*` 全套文件已核实存在，`rpm/dhd` 经 `%include rpm/dhd/droid-hal-device.inc` 由 Stage 3 解包 HAL base 生成）
+- [x] **T5.2** 编写 `rpm/droid-hal-guacamole.spec`（含 `droid_target_aarch64`/`have_custom_img_recovery`/`enable_dtbo_update` 等宏）
+- [x] **T5.3** 编写 `hybris/droid-configs/rpm/droid-config-guacamole.spec`
+- [x] **T5.4** 编写 `sparse/usr/lib/udev/rules.d/999-droid-system.rules`
+- [x] **T5.5** 编写槽位感知分区挂载脚本 `droid-mount-partitions.sh`（挂载 `vendor`、`modem`、`dsp`、`bluetooth`、`persist`）（附 `droid-mount-partitions.service`）
+- [x] **T5.6** 编写图形环境变量 `droid-hal-device.conf` 与 USB UDC (`a600000.dwc3`) 配置
+- [x] **T5.7** 编写 `patterns/jolla-hw-adaptation-guacamole.yaml` 与 `jolla-configuration-guacamole.yaml`（已按上游机制迁移为 `patterns-sailfish-device-{adaptation,configuration}-guacamole.inc` 元包，Stage3-PreFlight 核实 `--gg`/`--mic` 均要求 `.inc` 格式）
+- [x] **T5.8** 编写 `droid-hal-version-guacamole.spec`（含 `have_vibrator_binder 1`）
 - [ ] **T5.9** 依次跑通 `build_packages.sh --droid-hal / --configs / --mw / --gg / --version`
 
 ### Phase 6：Rootfs 打包、安全刷机与首次 RNDIS 联调（见 [05-phase6-rootfs-mic-ab-flashing-and-debug.md](./docs/05-phase6-rootfs-mic-ab-flashing-and-debug.md)）
@@ -126,3 +126,4 @@
 | 2026-12-02 / CI-12 | `C1.5` 同步防卡死 | `46833259069`, `.github/workflows/02-hybris-hal-base.yml` | Run `46833259069` 在 Step 7 (`repo sync`) 挂起逾 38 分钟（Run #11 同清单仅 12m54s），判断为上游 git HTTP 拉取偶发死连接。已为 Step 7 增加 `timeout-minutes: 35` 及 `git config --global http.lowSpeedLimit 1000` / `http.lowSpeedTime 120` 断链自动重试保护，并将 `root-reserve-mb` / `temp-reserve-mb` / `swap-size-mb` 微调为 `10240 / 8192 / 8192`（兼顾 `/` 8GB 裕度与 `/mnt/habuild` +4GB 编译盘空间），推送触发 Run #13（经 `concurrency` 自动取消 Run #12）。 |
 | 2026-12-04 / CI-13 | `C1.5` Runner 失联根治 | `46839115996`, `.github/workflows/02-hybris-hal-base.yml` | Run #11/#12/#13（`46839115996`）先后在 `repo sync` / `ninja` 重负载阶段触发 `The hosted runner lost communication with the server`。从 Run #9 `df -h` 定位根因：新版 GitHub `ubuntu-22.04` Runner 仅单块 146GB `/dev/root`（无独立 `/mnt` 盘），`maximize-build-space@v10` 在 `/dev/root` 上创建 `/pv.img` + `/mnt/tmp-pv.img` 两个巨型 loop 文件、以 LVM-over-loop-over-ext4 跑构建盘+swap，导致根盘耗尽与内核 I/O 停滞、重负载下 Runner.Worker 失联。已移除该 action，改为原生 bash 步骤：关闭并删除 `/mnt/swapfile`，删除 `/usr/share/dotnet`、`/usr/local/lib/android`、`/opt/ghc`、`/opt/hostedtoolcache/CodeQL`、`/usr/local/.ghcup` 及 `docker image prune -a` 释放约 40GB，在 `/dev/root` 原生创建 8GB `/swapfile`（fallocate/chmod 600/mkswap/swapon）；`/mnt/habuild` 保持为构建目录（原生落盘 `/dev/root`，约 105GB+ 可用，与 Docker/Runner 无缝共享）。Step 7 `timeout-minutes: 35` 与 `http.lowSpeedLimit/Time`、Step 9 `--log-driver=none --memory=13g --memory-swap=20g`、`_JAVA_OPTIONS=-Xmx4g`、`make -j3` 全部保留。准备重推触发 Run #14。 |
 | 2026-12-04 / Stage3-PreFlight | `C1.6` 预检修复 | `.github/workflows/03-sfos-packages-and-rootfs.yml`, `.github/workflows/02-hybris-hal-base.yml`, `rpm/droid-hal-guacamole.spec`, `hybris/droid-configs/rpm/droid-config-guacamole.spec`, `hybris/droid-configs/patterns/*`（yaml→`.inc` 元包迁移）, `hybris/droid-hal-version-guacamole/rpm/droid-hal-version-guacamole.spec` | 依据上游 `droid-hal-device`/`droid-hal-configs`/`droid-hal-version` 真实源码逐项审计修复：**03 workflow**：(1) zstd 步骤改为 `command -v` 探测+仅缺失时 `-o Dir::Etc::sourceparts=-` 15s 超时 APT（同 Run #10 教训）；(2) `/mnt/sfos_work` 改 `sudo mkdir`+`chown`；(3) 补 `concurrency` 组、`--log-driver=none`、gh 命令全部显式 `--repo`/`--target`（含 create 竞态兜底，对齐 02）；(4) 容器内补 sudo 透传 shim（root 下无 sudo 会让 `sudo mic create` 等直接失败）、对无 `.git` 的 `external/{libhybris,droidmedia}` 补 git init+tag（`get_package_version` 依赖 `git describe --tags`，Run 产物已剔除 .git）、mic 产物按 `--outdir`/`--pack-to` 真实路径收集（原 `sfe-guacamole-*/*` 目录不存在）、日志经 `find` 收集。**02 workflow**：`PACK_PATHS` 补 `--droid-hal` 硬依赖——整棵 `obj/KERNEL_OBJ`（.config/kernel.release/modules.builtin）、`obj/ROOT/hybris-boot_intermediates`（boot-initramfs.gz）、`obj/include`、`kernel`、`build/make`（version_defaults.mk + fs_config_generator.py）、`hybris/mer-kernel-check`，并排除 `vmlinux*`/`*.cmd` 控制体积。**spec/patterns**：`droid-hal-guacamole.spec` 补 `droid_target_aarch64 1`（缺失时 %build 直接 exit 1）、`have_custom_img_recovery 1`（Stage 2 无 hybris-recovery.img）、`enable_dtbo_update 1`、`straggler_files` 去 `/apex`（inc 自带 `%dir /apex` 会文件冲突）、删无效 `rpm_device/rpm_vendor/have_vendor_partition/android_version_major` 冗余宏、`QCOM_BSP/QTI_BSP` 改由 inc 从 BoardConfig 自动检测；patterns 由旧 yaml 迁移为 `patterns-sailfish-device-{adaptation,configuration}-guacamole.inc` 元包（`--gg`/`--mic` 探测的 `patterns-sailfish-device-adaptation-$DEVICE.inc` 必须存在，`gstreamer1.0-droid` 与 `droid-hal-kernel-modules` 必须在其中）；`droid-config-guacamole.spec` 删无效 `have_modem/Provides`、由 spec include 元包；version spec 改 `have_vibrator_binder 1`（Q HIDL 震动）并补 `vendor_pretty`。校验：actionlint 0 错、`py_compile`/`bash -n` 通过、YAML/XML 解析通过、全仓 CRLF 检查通过。待 Stage 2 Run #14 出包后推送 `build/sfos-image` 触发首轮 Stage 3。未执行 `git commit/push`。 |
+| 2026-12-04 / CI-14 | `C1.5`, `T3.7`, `T4.1`, `T4.2`, `T4.6`, `T5.1`–`T5.8` | Run `47242932046`（commit `d0752ba`）, Release `hal-base-hybris-18.1`（`guacamole-hybris-hal-base.tar.zst` 308.2MB, `hybris-boot.img` 58.2MB） | Stage 2 Run #14 全绿：`make -j3 hybris-hal droidmedia` 27580/27580 targets 100%（01:35:13，总时长 1h45m），Post Restore ccache 成功，Release 已发布；Step 10 tar 剔除 `vmlinux*`/`*.o`/`*.cmd` 控体积至 308.2MB（远低于 2GB 限制）。下一步：推送 `main`（`3d1373c` 含完整 Stage 3 PACK_PATHS）到 `build/hal-base` 跑暖 ccache Run #15，随后立即触发 Stage 3（`build/sfos-image`）。未执行 `git commit/push`。 |
