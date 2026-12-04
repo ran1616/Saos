@@ -1,173 +1,225 @@
 #!/bin/bash
 # =============================================================================
 # collect-firstboot-diagnostics.sh
-# OnePlus 7 Pro (guacamole) Sailfish OS first-boot diagnostics collector.
+# OnePlus 7 Pro (guacamole) Sailfish OS first-boot diagnostics (Phase 6 / T6.6)
 #
-# Implements T6.6 of docs/05-phase6-rootfs-mic-ab-flashing-and-debug.md.
+# Runs ON THE DEVICE. Entry points (docs/05 T6.5-T6.7, docs/09):
+#   ssh:    ssh defaultuser@192.168.2.15 'bash -s' < scripts/collect-firstboot-diagnostics.sh
+#   telnet: telnet 192.168.2.15 2323    (init-debug rescue shell, paste content)
+#   local:  copy the script to the device and run it directly
 #
-# Run ON THE DEVICE (Sailfish OS) via RNDIS/SSH (device IP 192.168.2.15):
-#   scp scripts/collect-firstboot-diagnostics.sh defaultuser@192.168.2.15:/tmp/
-#   ssh defaultuser@192.168.2.15
-#   devel-su
-#   bash /tmp/collect-firstboot-diagnostics.sh
-#
-# Produces: /tmp/guacamole-firstboot-diag-<timestamp>.tar.gz
-# Pull back to host:
-#   scp defaultuser@192.168.2.15:/tmp/guacamole-firstboot-diag-*.tar.gz .
-#
-# Redlines: strictly read-only collection. This script never writes to any
-# block device and never modifies system state.
+# Output: /tmp/sfos-diag-guacamole-<timestamp>.tar.gz (+ .sha256)
+# Every probe fails soft - a missing tool or an empty sysfs node never aborts
+# the run.
 # =============================================================================
 set -u
-export LC_ALL=C
 
 TS="$(date +%Y%m%d-%H%M%S)"
-NAME="guacamole-firstboot-diag-${TS}"
-DIR="/tmp/${NAME}"
-TARBALL="/tmp/${NAME}.tar.gz"
+OUT="/tmp/sfos-diag-guacamole-${TS}"
+TARBALL="${OUT}.tar.gz"
+TAR_ERR="/tmp/.sfos-diag-tar-err-${TS}"
 
-log()  { printf '[*] %s\n' "$*"; }
-warn() { printf '[!] %s\n' "$*" >&2; }
-ok()   { printf '[+] %s\n' "$*"; }
+msg()  { printf '[*] %s\n' "$*"; }
+warn() { printf '[!] %s\n' "$*"; }
 
-mkdir -p "$DIR" || { warn "cannot create $DIR"; exit 1; }
+# --- escalate to root when possible (dmesg / journalctl / pstore need it) ----
+if [ "$(id -u)" -ne 0 ]; then
+    if command -v devel-su >/dev/null 2>&1; then
+        if [ -f "$0" ]; then
+            msg "not root - re-running this script via devel-su (password prompt may appear)"
+            if devel-su /bin/bash "$0" "$@"; then
+                exit 0
+            fi
+            warn "devel-su run failed - continuing unprivileged (partial data)"
+        else
+            warn "running as $(id -un) from stdin - journalctl/dmesg/pstore may be incomplete"
+        fi
+    else
+        warn "running as $(id -un) without devel-su - some probes will be incomplete"
+    fi
+fi
 
-# capture <output-file> <shell-command...>
-# Appends the command line, then its stdout+stderr, to $DIR/<output-file>.
-# Never aborts the whole collection on a single probe failure.
-capture() {
-    fname="$1"; shift
+mkdir -p "${OUT}/pstore"
+msg "collecting into ${OUT}"
+
+# --- helper -------------------------------------------------------------------
+collect() {
+    _f="$1"; shift
     {
         printf '$ %s\n' "$*"
-        sh -c "$*"
-    } >"$DIR/$fname" 2>&1
-    log "captured: $fname"
+        "$@"
+    } >"${OUT}/${_f}" 2>&1 || warn "probe failed: $*"
 }
 
-if [ "$(id -u)" != "0" ]; then
-    warn "not running as root (use: devel-su) - dmesg/journalctl/pstore probes may fail"
+# --- 1. kernel / boot basics ---------------------------------------------------
+collect uname.txt              uname -a
+collect cmdline.txt            cat /proc/cmdline
+collect uptime.txt             cat /proc/uptime
+collect os-release.txt         cat /etc/os-release
+if [ -f /etc/sailfish-release ]; then
+    collect sailfish-release.txt cat /etc/sailfish-release
 fi
 
-log "collecting first-boot diagnostics into $DIR"
+# --- 2. storage / mounts ------------------------------------------------------
+collect mount.txt              mount
+collect df.txt                 df -h
+collect partitions.txt          cat /proc/partitions
+collect byname-ufshc.txt        ls -la /dev/block/platform/soc/1d84000.ufshc/by-name/
+collect byname-bootdevice.txt   ls -la /dev/block/bootdevice/by-name/
 
-# --- 1. Kernel / boot info ---------------------------------------------------
-capture 00-uname.txt   "uname -a"
-capture 01-cmdline.txt "cat /proc/cmdline"
-capture 02-uptime.txt  "uptime"
-
-# --- 2. dmesg (full) ----------------------------------------------------------
-capture 03-dmesg.txt "dmesg"
-
-# --- 3. pstore / ramoops (previous boot crash records) -------------------------
-PSTORE_SRC="/sys/fs/pstore"
-mkdir -p "$DIR/04-pstore"
-{
-    printf '$ ls -la %s\n' "$PSTORE_SRC"
-    ls -la "$PSTORE_SRC" 2>&1
-} >"$DIR/04-pstore/listing.txt"
-pstore_found=0
-for f in "$PSTORE_SRC"/*; do
-    [ -f "$f" ] || continue
-    pstore_found=1
-    cp "$f" "$DIR/04-pstore/$(basename "$f")" 2>/dev/null
-done
-if [ "$pstore_found" -eq 0 ]; then
-    echo "(no pstore records - clean boot, or previous crash ramoops already consumed)" \
-        >"$DIR/04-pstore/EMPTY"
-fi
-log "captured: 04-pstore/"
-
-# --- 4. Storage / mounts --------------------------------------------------------
-capture 05-mounts.txt     "cat /proc/mounts"
-capture 06-lsblk.txt      "lsblk 2>/dev/null || cat /proc/partitions"
-capture 07-partitions.txt "cat /proc/partitions"
-
-# --- 5. by-name partition mapping (UFS 3.0 controller on SDM855) ----------------
-BYNAME="/dev/block/platform/soc/1d84000.ufshc/by-name"
-if [ ! -d "$BYNAME" ]; then
-    warn "$BYNAME not found, falling back to /dev/block/bootdevice/by-name"
-    BYNAME="/dev/block/bootdevice/by-name"
-fi
-{
-    printf '$ ls -la %s\n' "$BYNAME"
-    ls -la "$BYNAME" 2>&1
-} >"$DIR/08-byname-listing.txt"
-log "captured: 08-byname-listing.txt"
-
-# --- 6. systemd state --------------------------------------------------------------
-capture 09-failed-units.txt "systemctl --failed --no-pager"
-capture 10-journal-tail.txt "journalctl -b --no-pager | tail -n 800"
-
-# --- 7. logcat (if available) --------------------------------------------------------
-LOGCAT_BIN=""
-if command -v logcat >/dev/null 2>&1; then
-    LOGCAT_BIN="logcat"
-elif [ -x /usr/libexec/droid-hybris/system/bin/logcat ]; then
-    LOGCAT_BIN="/usr/libexec/droid-hybris/system/bin/logcat"
-fi
-if [ -n "$LOGCAT_BIN" ]; then
-    capture 11-logcat.txt "$LOGCAT_BIN -d"
+# --- 3. network / RNDIS -------------------------------------------------------
+if command -v ip >/dev/null 2>&1; then
+    collect net.txt            ip -o addr
+    collect net-links.txt      ip -s link
 else
-    echo "logcat not found on this system" >"$DIR/11-logcat.txt"
-    log "captured: 11-logcat.txt (not available)"
+    collect net.txt            ifconfig -a
 fi
 
-# --- 8. Per-subsystem health ----------------------------------------------------------
-# ofono (cellular)
-capture 20-ofono.txt "systemctl status ofono --no-pager; systemctl is-active ofono"
+# --- 4. kernel ring buffer -----------------------------------------------------
+dmesg > "${OUT}/dmesg.txt" 2>&1 || warn 'dmesg failed (needs root?)'
 
-# QMI / modem data link
-capture 21-qmi.txt "ls -la /dev/cdc-wdm* /dev/qcqmi* 2>/dev/null; dmesg | grep -iE 'qmi|wwan|rmnet'"
-
-# hwcomposer (display)
-capture 22-hwcomposer.txt "systemctl status hwcomposer --no-pager 2>&1; ps -ef 2>/dev/null | grep -i hwcomposer | grep -v grep"
-
-# backlight
-{
-    echo '$ for b in /sys/class/backlight/*: brightness, max_brightness'
-    for b in /sys/class/backlight/*; do
-        [ -d "$b" ] || continue
-        echo "== $b"
-        printf 'brightness=';     cat "$b/brightness"     2>/dev/null
-        printf 'max_brightness='; cat "$b/max_brightness" 2>/dev/null
+# --- 5. pstore / ramoops from failed boots ------------------------------------
+pstore_n=0
+if [ -d /sys/fs/pstore ]; then
+    for f in /sys/fs/pstore/*; do
+        [ -f "$f" ] || continue
+        cp "$f" "${OUT}/pstore/" >/dev/null 2>&1 || warn "cannot copy $f"
+        pstore_n=$((pstore_n + 1))
     done
-} >"$DIR/23-backlight.txt" 2>&1
-log "captured: 23-backlight.txt"
+fi
+if [ "${pstore_n}" -eq 0 ]; then
+    warn 'no pstore/ramoops records captured (empty dir or not root)'
+fi
 
-# popup camera motor
-{
-    echo '$ dmesg | grep -iE "motor|popup"'
-    dmesg 2>&1 | grep -iE 'motor|popup'
-    echo
-    echo '$ oneplus/motor related sysfs + proc nodes'
-    ls /sys/class/ 2>/dev/null | grep -iE 'oneplus|motor|camera'
-    ls /proc/ 2>/dev/null | grep -iE 'oneplus|motor'
-} >"$DIR/24-popup-motor.txt" 2>&1
-log "captured: 24-popup-motor.txt"
-
-# tristate alert slider
-{
-    echo '$ cat /proc/bus/input/devices'
-    cat /proc/bus/input/devices 2>&1
-    echo
-    echo '$ dmesg | grep -iE "tri.?state|slider|slide"'
-    dmesg 2>&1 | grep -iE 'tri.?state|slider|slide'
-    echo
-    echo '$ ls -la /sys/class/switch/'
-    ls -la /sys/class/switch/ 2>&1
-} >"$DIR/25-tristate-slider.txt" 2>&1
-log "captured: 25-tristate-slider.txt"
-
-# network interfaces (RNDIS debugging aid)
-capture 26-network.txt "ip addr 2>/dev/null || ifconfig -a"
-
-# --- 9. Package the bundle ------------------------------------------------------------
-if tar -czf "$TARBALL" -C /tmp "$NAME"; then
-    ok "bundle: $TARBALL"
-    ok "size:   $(du -h "$TARBALL" 2>/dev/null | cut -f1)"
-    ok "pull it from the host with:"
-    ok "  scp defaultuser@192.168.2.15:$TARBALL ."
+# --- 6. systemd journal -------------------------------------------------------
+if command -v journalctl >/dev/null 2>&1; then
+    journalctl -b --no-pager > "${OUT}/journal.txt" 2>&1 || warn 'journalctl failed'
+    journalctl -b --no-pager -p err > "${OUT}/journal-errors.txt" 2>&1 || true
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --failed --no-pager > "${OUT}/systemd-failed.txt" 2>&1 || true
+        systemctl status droid-hal-init --no-pager > "${OUT}/droid-hal-init.txt" 2>&1 || true
+    fi
 else
-    warn "tar failed - raw files kept in $DIR for manual retrieval"
+    warn 'journalctl not available'
+fi
+
+# --- 7. Android logcat (if the hybris chroot exposes it) ----------------------
+LOGCAT_BIN=''
+if command -v logcat >/dev/null 2>&1; then
+    LOGCAT_BIN="$(command -v logcat)"
+elif [ -x /usr/libexec/droid-hybris/system/bin/logcat ]; then
+    LOGCAT_BIN=/usr/libexec/droid-hybris/system/bin/logcat
+elif [ -x /system/bin/logcat ]; then
+    LOGCAT_BIN=/system/bin/logcat
+fi
+if [ -n "${LOGCAT_BIN}" ]; then
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 30 "${LOGCAT_BIN}" -d > "${OUT}/logcat.txt" 2>&1 || warn 'logcat -d failed or timed out'
+    else
+        "${LOGCAT_BIN}" -d > "${OUT}/logcat.txt" 2>&1 || warn 'logcat -d failed'
+    fi
+else
+    warn 'no logcat binary found (expected /usr/libexec/droid-hybris/system/bin/logcat)'
+fi
+
+# --- 8. ofono -----------------------------------------------------------------
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl status ofono --no-pager > "${OUT}/ofono-status.txt" 2>&1 || true
+fi
+if [ -d /var/lib/ofono ]; then
+    ls -la /var/lib/ofono > "${OUT}/ofono-varlib.txt" 2>&1 || true
+fi
+
+# --- 9. qmi / modem -----------------------------------------------------------
+{
+    echo '--- /dev/cdc-wdm* ---'
+    ls -la /dev/cdc-wdm* 2>/dev/null
+    echo '--- /sys/class/net ---'
+    ls -la /sys/class/net 2>/dev/null
+    echo '--- qmi/qrtr/rmtfs/ipa related dmesg ---'
+    dmesg 2>/dev/null | grep -iE 'qmi|qrtr|rmtfs|wwan|cdc-wdm|ipa'
+} > "${OUT}/qmi.txt" 2>&1
+
+if [ -d /sys/bus/msm_subsys/devices ]; then
+    {
+        echo '--- modem subsystem states ---'
+        for s in /sys/bus/msm_subsys/devices/*/; do
+            [ -d "$s" ] || continue
+            printf '%s name=%s state=%s\n' "$s" \
+                "$(cat "${s}name" 2>/dev/null)" "$(cat "${s}state" 2>/dev/null)"
+        done
+    } > "${OUT}/modem-subsys.txt" 2>&1
+fi
+
+# --- 10. wlan -----------------------------------------------------------------
+{
+    echo '--- wlan netdevs ---'
+    for p in /sys/class/net/wlan*/; do
+        [ -d "$p" ] || continue
+        printf '%s: addr=%s state=%s\n' "$p" \
+            "$(cat "${p}address" 2>/dev/null)" "$(cat "${p}operstate" 2>/dev/null)"
+    done
+    echo '--- /sys/module/wlan/parameters ---'
+    if [ -d /sys/module/wlan/parameters ]; then
+        for prm in /sys/module/wlan/parameters/*; do
+            [ -f "$prm" ] || continue
+            printf '%s=%s\n' "$(basename "$prm")" "$(cat "$prm" 2>/dev/null)"
+        done
+    else
+        echo '(not present)'
+    fi
+    if command -v iw >/dev/null 2>&1; then
+        echo '--- iw dev ---'
+        iw dev 2>&1
+    fi
+} > "${OUT}/wlan.txt" 2>&1
+
+# --- 11. display backlight ----------------------------------------------------
+{
+    found=0
+    for bl in /sys/class/backlight/*/; do
+        [ -d "$bl" ] || continue
+        found=1
+        echo "--- ${bl} ---"
+        for f in brightness max_brightness actual_brightness bl_power; do
+            [ -f "${bl}${f}" ] || continue
+            printf '%s=%s\n' "$f" "$(cat "${bl}${f}" 2>/dev/null)"
+        done
+    done
+    if [ "$found" -eq 0 ]; then
+        echo '(no /sys/class/backlight entries)'
+    fi
+} > "${OUT}/display-backlight.txt" 2>&1
+
+# --- 12. pop-up camera motor ---------------------------------------------------
+{
+    echo '--- candidate motor nodes ---'
+    ls -la /sys/class/motor 2>/dev/null
+    ls -la /sys/bus/platform/devices/*motor* 2>/dev/null
+    ls -la /sys/devices/platform/*motor* 2>/dev/null
+    echo '--- hall sensor ---'
+    ls -la /sys/class/hall 2>/dev/null
+    echo '--- motor/popup/hall related dmesg ---'
+    dmesg 2>/dev/null | grep -iE 'motor|pop.?up|hall'
+    echo '(missing sections above simply mean the node is absent on this build)'
+} > "${OUT}/popup-motor.txt" 2>&1
+
+# --- 13. pack ------------------------------------------------------------------
+if ! tar -czf "${TARBALL}" -C /tmp "$(basename "${OUT}")" 2>"${TAR_ERR}"; then
+    cat "${TAR_ERR}" >&2
+    rm -f "${TAR_ERR}"
+    warn "tar failed - raw files remain under ${OUT}"
     exit 1
 fi
+rm -f "${TAR_ERR}"
+
+if command -v sha256sum >/dev/null 2>&1; then
+    ( cd /tmp && sha256sum "$(basename "${TARBALL}")" ) > "${TARBALL}.sha256" 2>&1 || true
+fi
+chmod 644 "${TARBALL}" "${TARBALL}.sha256" 2>/dev/null || true
+
+msg '=== collection complete ==='
+ls -la "${TARBALL}" "${TARBALL}.sha256" 2>/dev/null
+msg 'retrieve it from the PC host with e.g.:'
+printf '    scp defaultuser@192.168.2.15:%s .\n' "${TARBALL}"
+msg 'or via the init-debug rescue shell: telnet 192.168.2.15 2323'

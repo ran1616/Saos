@@ -4,6 +4,7 @@
 * text=auto
 
 *.sh text eol=lf
+scripts/*.sh text eol=lf
 *.py text eol=lf
 *.spec text eol=lf
 *.inc text eol=lf

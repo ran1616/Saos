@@ -1,247 +1,233 @@
 ﻿<#
 .SYNOPSIS
-    OnePlus 7 Pro (guacamole) critical UFS partition backup over ADB
-    (Windows PowerShell 5.1 / 7+ compatible).
+    OnePlus 7 Pro (guacamole) Phase 0 (T0.3) critical partition backup.
 
 .DESCRIPTION
-    Implements T0.3 of docs/01-phase0-1-env-backup-and-sdk.md.
+    Backs up the unregenerable / safety-critical partitions
+        persist  modemst1  modemst2  fsg  param  op2  boot_a  dtbo_a  vbmeta_a
+    from the device into backups/ (gitignored - NEVER commit these images)
+    and generates a sha256sum-compatible backups/SHA256SUMS.txt (LF endings).
 
-    Safety rules enforced by this script:
-      * Device MUST be strictly "guacamole" (ro.product.device, and
-        ro.build.product when reported). Aborts on guacamoles (7 Pro 5G),
-        guacamoleb (OnePlus 7), hotdog (7T Pro) or ANY other device.
-      * Requires root shell access (TWRP recovery or LineageOS
-        "Rooted debugging" via `adb root`).
-      * READ-ONLY towards the phone: only `dd if=` is ever issued against
-        /dev/block/platform/soc/1d84000.ufshc/by-name (fallback
-        /dev/block/bootdevice/by-name). Never writes, never erases,
-        never touches fastboot flash.
-      * Verifies every pulled image is non-zero bytes.
-      * Writes a sha256sum-compatible SHA256SUMS.txt (LF endings, no BOM).
-
-    Output: backups/<timestamp>/ under the repository root (already
-    gitignored - contains IMEI / Wi-Fi-BT MAC / fingerprint calibration
-    data, NEVER commit or upload it).
+    Safety redlines (docs/01, docs/09):
+      * ro.product.device MUST be exactly 'guacamole'. The script hard-refuses
+        guacamoles (OnePlus 7 Pro 5G), guacamoleb (OnePlus 7) and hotdog (7T Pro).
+      * A root shell is required (LineageOS Rooted Debugging + 'adb root',
+        or a TWRP recovery shell via 'fastboot boot twrp-guacamole.img').
+      * Partitions are addressed ONLY through /dev/block/bootdevice/by-name/
+        (never hardcoded /dev/block/sdXX - UFS LUN numbering varies).
 
 .PARAMETER DryRun
-    Verify connectivity, device model, root access and by-name nodes,
-    print the full plan, but do not read/pull any partition.
+    Print every planned action without touching the device or the disk.
 
-.PARAMETER Serial
-    adb serial number to operate on (needed when several devices are
-    attached).
+.PARAMETER Force
+    Allow overwriting existing .img files inside backups/.
 
 .EXAMPLE
-    .\scripts\backup-guacamole-partitions.ps1
-    .\scripts\backup-guacamole-partitions.ps1 -DryRun
-    .\scripts\backup-guacamole-partitions.ps1 -Serial ABC123
+    powershell -ExecutionPolicy Bypass -File scripts\backup-guacamole-partitions.ps1 -DryRun
+    powershell -ExecutionPolicy Bypass -File scripts\backup-guacamole-partitions.ps1
 #>
 [CmdletBinding()]
 param(
     [switch]$DryRun,
-    [string]$Serial
+    [switch]$Force
 )
 
-Set-StrictMode -Version 3.0
-$ErrorActionPreference = 'Continue'
+$ErrorActionPreference = 'Stop'
 
-$ExpectedDevice   = 'guacamole'
-$ForbiddenDevices = @('guacamoles', 'guacamoleb', 'hotdog')
+$TargetDevice    = 'guacamole'
+$RejectedDevices = @('guacamoles', 'guacamoleb', 'hotdog')
+$Partitions      = @('persist', 'modemst1', 'modemst2', 'fsg', 'param', 'op2',
+                     'boot_a', 'dtbo_a', 'vbmeta_a')
+$DeviceBlockBase = '/dev/block/bootdevice/by-name'
 
-# T0.3 partition set (both slots for A/B boot chain images)
-$Partitions = @(
-    'persist', 'modemst1', 'modemst2', 'fsg', 'param', 'op2',
-    'boot_a', 'boot_b', 'dtbo_a', 'dtbo_b', 'vbmeta_a', 'vbmeta_b'
-)
+$RepoRoot  = Split-Path -Parent $PSScriptRoot
+$BackupDir = Join-Path $RepoRoot 'backups'
+$SumsFile  = Join-Path $BackupDir 'SHA256SUMS.txt'
 
-# UFS 3.0 controller on Snapdragon 855: must use by-name symlinks only
-$BynameCandidates = @(
-    '/dev/block/platform/soc/1d84000.ufshc/by-name',
-    '/dev/block/bootdevice/by-name'
-)
+function Write-Info { param([string]$Message) Write-Host "[*] $Message" }
+function Write-Ok   { param([string]$Message) Write-Host "[+] $Message" -ForegroundColor Green }
 
-function LogInfo { param([string]$Message) Write-Host "[*] $Message" }
-function LogOk   { param([string]$Message) Write-Host "[+] $Message" -ForegroundColor Green }
-function LogWarn { param([string]$Message) Write-Host "[!] $Message" -ForegroundColor Yellow }
-function LogFail { param([string]$Message) Write-Host "[X] $Message" -ForegroundColor Red }
-function Die     { param([string]$Message) LogFail $Message; exit 1 }
-
-if ($Serial) { $adbArgs = @('-s', $Serial) } else { $adbArgs = @() }
+function Fail {
+    param([string]$Message)
+    Write-Host "[X] $Message" -ForegroundColor Red
+    Write-Host ''
+    exit 1
+}
 
 function Invoke-AdbShell {
     param([Parameter(Mandatory = $true)][string]$Command)
-    $raw = & adb @adbArgs shell $Command
-    return ((@($raw) -join "`n") -replace "`r", '').Trim()
+    $output = & adb shell $Command 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        Fail ("adb shell '$Command' failed (exit code $LASTEXITCODE). " +
+              "Output: $(($output -join ' '))")
+    }
+    return (($output -join "`n").Trim())
 }
 
-# ---------------------------------------------------------------------------
-# 1. Tool check
-# ---------------------------------------------------------------------------
+Write-Host '=== OnePlus 7 Pro (guacamole) critical partition backup (Phase 0 / T0.3) ==='
+if ($DryRun) { Write-Host '--- DRY RUN: no device writes, no disk writes ---' }
+Write-Host ''
+
+# --- 1. adb available + one device in 'device' state ---------------------------
 if (-not (Get-Command adb -ErrorAction SilentlyContinue)) {
-    Die 'adb not found in PATH. Install Android platform-tools and retry.'
+    Fail 'adb was not found in PATH. Install Android platform-tools and retry.'
 }
 
-# ---------------------------------------------------------------------------
-# 2. Device connectivity
-# ---------------------------------------------------------------------------
-$attached = @()
-foreach ($line in @(& adb devices)) {
-    if ($line -match '^(\S+)\s+device\s*$') { $attached += $Matches[1] }
+$adbState = (& adb get-state 2>$null | Out-String).Trim()
+if ($adbState -ne 'device') {
+    Fail ("No adb device in 'device' state (adb get-state returned '$adbState'). " +
+          'Enable USB debugging and connect the phone, or boot TWRP first.')
 }
-if ($attached.Count -eq 0) {
-    Die 'No adb device in "device" state. Connect the phone with USB debugging on, or boot TWRP.'
-}
-if (-not $Serial -and $attached.Count -gt 1) {
-    Die "Multiple devices attached ($($attached -join ', ')). Re-run with -Serial <serial>."
-}
-if ($Serial -and $attached -notcontains $Serial) {
-    Die "Device '$Serial' is not in adb 'device' state. Found: $($attached -join ', ')."
-}
-$activeSerial = if ($Serial) { $Serial } else { $attached[0] }
-LogOk "adb device connected: $activeSerial"
 
-# ---------------------------------------------------------------------------
-# 3. Strict device model check (T0.1 redline - abort on ANY other device)
-# ---------------------------------------------------------------------------
-$propDevice = Invoke-AdbShell 'getprop ro.product.device'
-$propBuild  = Invoke-AdbShell 'getprop ro.build.product'
+# --- 2. STRICT device model check (anti-brick redline, docs/01 T0.1) -----------
+$product = Invoke-AdbShell 'getprop ro.product.device'
+if ($RejectedDevices -contains $product) {
+    $reason = switch ($product) {
+        'guacamoles' { 'OnePlus 7 Pro 5G' }
+        'guacamoleb' { 'OnePlus 7' }
+        'hotdog'     { 'OnePlus 7T Pro' }
+    }
+    Fail ("REDLINE VIOLATION: ro.product.device is '$product' ($reason). " +
+          'ABORT ALL porting operations immediately - guacamole images WILL brick this device.')
+}
+if ($product -ne $TargetDevice) {
+    Fail "ro.product.device is '$product', expected exactly 'guacamole'. Refusing to continue."
+}
+Write-Ok "device check passed: ro.product.device = $product"
 
-if ([string]::IsNullOrWhiteSpace($propDevice)) {
-    Die 'Could not read ro.product.device (is the shell responsive?). Aborting.'
+# --- 3. active A/B slot ---------------------------------------------------------
+$activeSlot = Invoke-AdbShell 'getprop ro.boot.slot_suffix'
+if ([string]::IsNullOrWhiteSpace($activeSlot)) { $activeSlot = '(unknown)' }
+Write-Info "active slot: $activeSlot"
+if ($activeSlot -eq '_b') {
+    Write-Info 'active slot is _b - boot_a/dtbo_a/vbmeta_a are still backed up from Slot A (the flash target per docs/05 T6.4).'
 }
-if ($ForbiddenDevices -contains $propDevice) {
-    Die "FORBIDDEN device variant '$propDevice' detected. This tool only supports '$ExpectedDevice' (OnePlus 7 Pro 4G). Aborting to prevent bricking."
-}
-if ($propDevice -ne $ExpectedDevice) {
-    Die "ro.product.device='$propDevice' but expected strictly '$ExpectedDevice'. Aborting to prevent wrong-device operations."
-}
-if (-not [string]::IsNullOrWhiteSpace($propBuild) -and $propBuild -ne $ExpectedDevice) {
-    Die "ro.build.product='$propBuild' but expected '$ExpectedDevice'. Aborting to prevent wrong-device operations."
-}
-LogOk "device model verified: ro.product.device='$propDevice'"
 
-# ---------------------------------------------------------------------------
-# 4. Root / recovery shell access
-# ---------------------------------------------------------------------------
+# --- 4. root / recovery shell check ---------------------------------------------
 $uid = Invoke-AdbShell 'id -u'
 if ($uid -ne '0') {
-    LogInfo 'adbd is not root, trying "adb root" (needs LineageOS "Rooted debugging") ...'
-    $rootReply = (& adb @adbArgs root 2>&1) -join ' '
-    LogInfo "adb root: $rootReply"
+    Write-Info 'adbd is not root - trying adb root (needs LineageOS Rooted Debugging)...'
+    $null = & adb root 2>&1
     Start-Sleep -Seconds 3
     $uid = Invoke-AdbShell 'id -u'
 }
 if ($uid -ne '0') {
-    Die "No root access (id -u='$uid'). Boot TWRP via 'fastboot boot twrp-guacamole.img' or enable LineageOS Rooted debugging, then retry."
+    Fail ("No root shell available (id -u = '$uid'). Either enable Rooted Debugging in " +
+          "developer options and run 'adb root', or boot TWRP with " +
+          "'fastboot boot twrp-guacamole.img' and rerun this script from the recovery shell.")
 }
-LogOk 'root shell access confirmed (uid=0)'
+Write-Ok 'root/recovery shell confirmed (uid 0)'
 
-# ---------------------------------------------------------------------------
-# 5. Locate by-name directory and verify all partition nodes
-# ---------------------------------------------------------------------------
-$byNameDir = $null
-foreach ($candidate in $BynameCandidates) {
-    $listing = Invoke-AdbShell "ls $candidate 2>/dev/null"
-    if (-not [string]::IsNullOrWhiteSpace($listing)) { $byNameDir = $candidate; break }
+# --- 4.5 locate the by-name base (docs/01: never hardcode /dev/block/sdXX) -----
+# UFS LUN device nodes vary; only the by-name symlinks are stable.
+$BynameBase = ''
+foreach ($base in @('/dev/block/bootdevice/by-name',
+                    '/dev/block/platform/soc/1d84000.ufshc/by-name')) {
+    $probe = (& adb shell "[ -e $base/persist ] && echo FOUND" 2>$null) -join ''
+    if ($LASTEXITCODE -eq 0 -and $probe -match 'FOUND') { $BynameBase = $base; break }
 }
-if (-not $byNameDir) {
-    Die ('Neither {0} nor /dev/block/bootdevice/by-name is readable. Aborting.' -f $BynameCandidates[0])
+if (-not $BynameBase) {
+    Fail ('Could not find a by-name partition directory on the device. Checked: ' +
+          '/dev/block/bootdevice/by-name, /dev/block/platform/soc/1d84000.ufshc/by-name. ' +
+          'Refusing to guess - hardcoding /dev/block/sdXX is forbidden (docs/01 T0.2).')
 }
-LogOk "by-name directory: $byNameDir"
+Write-Ok "by-name base: $BynameBase"
 
-$nodes = @((Invoke-AdbShell "ls $byNameDir") -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-foreach ($p in $Partitions) {
-    if ($nodes -notcontains $p) {
-        Die "Partition node '$p' not found under $byNameDir. Aborting."
-    }
-}
-LogOk "all $($Partitions.Count) partition nodes present"
-
-# ---------------------------------------------------------------------------
-# 6. Backup target directory
-# ---------------------------------------------------------------------------
-$timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$repoRoot  = Split-Path -Parent $PSScriptRoot
-$backupDir = Join-Path (Join-Path $repoRoot 'backups') $timestamp
-
-# ---------------------------------------------------------------------------
-# 7. Dry run
-# ---------------------------------------------------------------------------
+# --- 5. destination checks --------------------------------------------------------
 if ($DryRun) {
-    LogInfo '=== DRY RUN - nothing will be read, pulled or deleted ==='
-    LogInfo "device        : $propDevice (uid=0)"
-    LogInfo "by-name dir   : $byNameDir"
-    LogInfo "backup target : $backupDir"
-    LogInfo "partitions    : $($Partitions -join ', ')"
-    LogInfo 'per partition : adb shell dd (device /tmp) -> adb pull -> adb shell rm'
-    LogOk 'dry run complete. Re-run without -DryRun to perform the backup.'
-    exit 0
+    Write-Info "[dryrun] would use backup directory: $BackupDir"
 }
+else {
+    New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
+    Write-Info "backup directory: $BackupDir"
 
-# ---------------------------------------------------------------------------
-# 8. Backup loop: dd to device /tmp, pull, clean up, verify size
-# ---------------------------------------------------------------------------
-New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
-$failed = @()
-foreach ($p in $Partitions) {
-    $destFile  = Join-Path $backupDir "$p.img"
-    $remoteTmp = "/tmp/$p.img"
-    LogInfo "backing up $p ..."
-    $null = Invoke-AdbShell "dd if=$byNameDir/$p of=$remoteTmp bs=4M"
+    foreach ($part in $Partitions) {
+        $dest = Join-Path $BackupDir "$part.img"
+        if ((Test-Path -LiteralPath $dest) -and -not $Force) {
+            Fail ("'$dest' already exists. Move it away first, or pass -Force to overwrite " +
+                  '(a clobbered backup of an unregenerable partition is not recoverable).')
+        }
+    }
+}
+Write-Host ''
+
+# --- 6. backup loop ------------------------------------------------------------------
+foreach ($part in $Partitions) {
+    $src    = "$BynameBase/$part"
+    $tmp    = "/tmp/$part.img"
+    $dest   = Join-Path $BackupDir "$part.img"
+    $ddCmd  = "dd if=$src of=$tmp bs=4M"
+
+    Write-Host ''
+    Write-Info "backing up $part  ($src)"
+    if ($DryRun) {
+        Write-Host "    [dryrun] adb shell $ddCmd"
+        Write-Host "    [dryrun] adb shell sha256sum $tmp   (best-effort integrity)"
+        Write-Host "    [dryrun] adb pull $tmp -> $dest"
+        Write-Host "    [dryrun] adb shell rm -f $tmp"
+        continue
+    }
+
+    $ddOut = & adb shell $ddCmd 2>&1
     if ($LASTEXITCODE -ne 0) {
-        $failed += $p
-        LogFail "dd failed for '$p' (exit $LASTEXITCODE)"
-        continue
+        Fail ("dd failed for $part (exit code $LASTEXITCODE): " + ($ddOut -join ' '))
     }
-    & adb @adbArgs pull $remoteTmp $destFile | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        $failed += $p
-        LogFail "adb pull failed for '$p'"
-        & adb @adbArgs shell "rm -f $remoteTmp" | Out-Null
-        continue
+
+    # Best-effort device-side integrity data (sha256sum/stat may be absent on some recoveries).
+    $remoteHashLine = ((& adb shell "sha256sum $tmp" 2>$null) -join '')
+    $remoteHash     = ($remoteHashLine.Trim() -split '\s+' | Select-Object -First 1)
+    $remoteSizeLine = ((& adb shell "stat -c %s $tmp" 2>$null) -join '')
+    $remoteSize     = ($remoteSizeLine.Trim() -split '\s+' | Select-Object -First 1)
+
+    & adb pull $tmp $dest 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $dest)) {
+        $null = & adb shell "rm -f $tmp" 2>$null
+        Fail "adb pull failed for $part (exit code $LASTEXITCODE)."
     }
-    & adb @adbArgs shell "rm -f $remoteTmp" | Out-Null
-    if (-not (Test-Path $destFile)) {
-        $failed += $p
-        LogFail "local file missing after pull: $destFile"
-        continue
+
+    $localSize = (Get-Item -LiteralPath $dest).Length
+    if ($localSize -le 0) {
+        Fail "$part.img is 0 bytes - the source partition read failed. Do NOT proceed without this backup."
     }
-    $sizeBytes = (Get-Item $destFile).Length
-    if ($sizeBytes -le 0) {
-        $failed += $p
-        LogFail "'$p' backup is ZERO bytes - treating as failure"
-        continue
+    if ($remoteSize -match '^[0-9]+$' -and [long]$remoteSize -ne $localSize) {
+        Fail "size mismatch for ${part}: device reports $remoteSize bytes, local file is $localSize bytes."
     }
-    LogOk ('{0,-10} -> {1}.img  ({2:N1} MB)' -f $p, $p, ($sizeBytes / 1MB))
+
+    $localHash = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($remoteHash -match '^[0-9a-f]{64}$') {
+        if ($remoteHash -ne $localHash) {
+            Fail "sha256 mismatch for ${part}: device $remoteHash vs local $localHash."
+        }
+        Write-Ok "$part.img  ok  ($localSize bytes, sha256 verified against device)"
+    }
+    else {
+        Write-Ok "$part.img  ok  ($localSize bytes, device-side sha256 unavailable - size check only)"
+    }
+
+    $null = & adb shell "rm -f $tmp" 2>&1
 }
 
-# ---------------------------------------------------------------------------
-# 9. SHA256SUMS.txt (sha256sum-compatible: "<hash>  <name>", LF, no BOM)
-# ---------------------------------------------------------------------------
-$sumLines = @()
-foreach ($p in $Partitions) {
-    $f = Join-Path $backupDir "$p.img"
-    if (Test-Path $f) {
-        $hash = (Get-FileHash -Path $f -Algorithm SHA256).Hash.ToLowerInvariant()
-        $sumLines += ('{0}  {1}.img' -f $hash, $p)
+# --- 7. SHA256SUMS.txt (sha256sum -c compatible, LF endings) -------------------------
+Write-Host ''
+if ($DryRun) {
+    Write-Info "[dryrun] would generate: $SumsFile"
+    $dryImgs = Get-ChildItem -Path $BackupDir -Filter '*.img' -ErrorAction SilentlyContinue | Sort-Object Name
+    foreach ($img in $dryImgs) {
+        Write-Host "    [dryrun] <sha256>  $($img.Name)"
     }
 }
-if ($sumLines.Count -gt 0) {
-    $sumsPath  = Join-Path $backupDir 'SHA256SUMS.txt'
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    [System.IO.File]::WriteAllText($sumsPath, ($sumLines -join "`n") + "`n", $utf8NoBom)
-    LogOk "wrote $sumsPath (LF, sha256sum -c compatible)"
+else {
+    $hashLines = @()
+    Get-ChildItem -Path $BackupDir -Filter '*.img' | Sort-Object Name | ForEach-Object {
+        $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        $hashLines += "$hash  $($_.Name)"
+    }
+    [System.IO.File]::WriteAllText($SumsFile, ($hashLines -join "`n") + "`n")
+    Write-Ok "wrote $SumsFile ($($hashLines.Count) entries, LF line endings)"
 }
 
-# ---------------------------------------------------------------------------
-# 10. Summary
-# ---------------------------------------------------------------------------
-if ($failed.Count -gt 0) {
-    LogFail "FAILED partitions: $($failed -join ', ')"
-    LogFail 'DO NOT proceed to any flashing until a complete clean backup exists.'
-    exit 1
-}
-LogOk "all $($Partitions.Count) partitions backed up to: $backupDir"
-LogInfo 'verify later with (WSL / Git Bash): cd backups/<timestamp> && sha256sum -c SHA256SUMS.txt'
-LogWarn 'backups/ contains radio calibration data (IMEI, Wi-Fi/BT MAC, fingerprint). It is gitignored - NEVER commit or upload it.'
-exit 0
+Write-Host ''
+Write-Host '=== backup run complete ==='
+Write-Host 'Verify integrity on Linux / WSL / Git-Bash:  cd backups; sha256sum -c SHA256SUMS.txt'
+Write-Host 'PRIVACY REDLINE: backups/ holds IMEI / Wi-Fi+BT MAC / fingerprint calibration data.'
+Write-Host 'It is gitignored on purpose - NEVER copy these images into the repository.'

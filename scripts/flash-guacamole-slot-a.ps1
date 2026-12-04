@@ -1,220 +1,297 @@
 ﻿<#
 .SYNOPSIS
-    Anti-brick A/B slot flasher for OnePlus 7 Pro (guacamole) hybris
-    boot images (Windows PowerShell 5.1 / 7+ compatible).
+    OnePlus 7 Pro (guacamole) Phase 6 (T6.4) safe Slot A flasher / test-booter.
 
 .DESCRIPTION
-    Implements T6.4 / T6.7 of docs/05-phase6-rootfs-mic-ab-flashing-and-debug.md.
+    Guards against the Qualcomm CrashDump bricks described in docs/05 and docs/09:
+      * fastboot getvar product must be exactly 'guacamole' (hard-refuses
+        guacamoles / guacamoleb / hotdog);
+      * a hardcoded REDLINE denylist (xbl*, abl*, tz*, hyp*, modem*, modemst*,
+        fsg, persist, param, op2) plus a whitelist (boot_a, dtbo_a, vbmeta_a,
+        vbmeta_b) - this script can physically never flash anything else;
+      * -TestBoot only boots hybris-boot.img in RAM (power-loss safe);
+      * -FlashBoot is PERSISTENT and additionally requires -ConfirmFlash.
 
-    Safety rules enforced by this script:
-      * fastboot getvar product MUST be strictly "guacamole" before anything
-        else happens; any other device aborts immediately.
-      * HARDCODED REDLINE BLOCKLIST - this script refuses to write
-        (and statically self-checks its own plan against):
-            xbl  xbl_config  abl  tz  hyp  modem  modemst1  modemst2
-            fsg  persist  param  op2
-        These are the bootloader chain / radio calibration partitions.
-        Writing them without a full factory image = hard brick (EDL 9008).
-      * TestBoot uses "fastboot boot" which loads the image into RAM only -
-        a plain reboot restores the previously installed system.
-      * AVB (--disable-verity --disable-verification) is used ONLY in the
-        explicitly selected DisableAvb mode.
-      * FlashBoot (writes boot_a / dtbo_a / vbmeta_a) additionally requires
-        the explicit -ConfirmFlash switch.
+    AVB: -DisableVbmeta flashes the ORIGINAL backups/vbmeta_a.img to vbmeta_a
+    AND vbmeta_b with --disable-verity --disable-verification (docs/05 T6.4).
 
-    Recommended order (docs/05):
-        1. -Mode DisableAvb  (once, before first hybris test boot)
-        2. -Mode TestBoot    (RAM boot, zero risk, repeat 2x)
-        3. -Mode FlashBoot -ConfirmFlash  (only after 2 stable test boots)
-
-.PARAMETER Mode
-    DryRun     Print the exact fastboot commands for the given images
-               without executing anything (no -ConfirmFlash needed).
-    TestBoot   RAM-only boot of -BootImg via "fastboot boot".
-    FlashBoot  Flash -BootImg to boot_a (+ optional dtbo_a / vbmeta_a).
-               Requires -ConfirmFlash.
-    DisableAvb Flash -VbmetaImg to vbmeta_a (and vbmeta_b with
-               -IncludeSlotB) using --disable-verity --disable-verification.
-
-.PARAMETER BootImg
-    hybris-boot.img to boot (TestBoot) or flash to boot_a (DryRun/FlashBoot).
-
-.PARAMETER DtboImg
-    Optional dtbo.img to flash to dtbo_a (DryRun/FlashBoot).
-
-.PARAMETER VbmetaImg
-    vbmeta.img to flash to vbmeta_a (DisableAvb) or vbmeta_a (FlashBoot,
-    optional).
-
-.PARAMETER IncludeSlotB
-    DisableAvb only: also flash vbmeta_b in addition to vbmeta_a.
-
+.PARAMETER BootImage
+    Path to hybris-boot.img. Default: <repo>\hybris-boot.img, falling back to
+    <repo>\downloads\hybris-boot.img.
+.PARAMETER DtboImage
+    Optional path to dtbo.img; flashed to dtbo_a only together with -FlashBoot.
+.PARAMETER VbmetaImage
+    Source vbmeta image for -DisableVbmeta. Default: <repo>\backups\vbmeta_a.img.
+.PARAMETER DisableVbmeta
+    Disable AVB 2.0 verification on vbmeta_a + vbmeta_b.
+.PARAMETER TestBoot
+    RAM-only test boot of hybris-boot.img (nothing is flashed).
+.PARAMETER FlashBoot
+    PERSISTENTLY flash hybris-boot.img to boot_a (plus dtbo.img to dtbo_a when
+    -DtboImage is given). Requires the explicit -ConfirmFlash switch.
 .PARAMETER ConfirmFlash
-    Mandatory acknowledgement for FlashBoot mode.
+    Explicit confirmation switch required by -FlashBoot.
+.PARAMETER DryRun
+    Print every planned fastboot command without executing it.
 
 .EXAMPLE
-    .\scripts\flash-guacamole-slot-a.ps1 -Mode DryRun -BootImg hybris-boot.img
-    .\scripts\flash-guacamole-slot-a.ps1 -Mode TestBoot -BootImg hybris-boot.img
-    .\scripts\flash-guacamole-slot-a.ps1 -Mode DisableAvb -VbmetaImg backups\20260101-120000\vbmeta_a.img
-    .\scripts\flash-guacamole-slot-a.ps1 -Mode FlashBoot -BootImg hybris-boot.img -ConfirmFlash
+    powershell -ExecutionPolicy Bypass -File scripts\flash-guacamole-slot-a.ps1 -DisableVbmeta -TestBoot -DryRun
+    powershell -ExecutionPolicy Bypass -File scripts\flash-guacamole-slot-a.ps1 -DisableVbmeta
+    powershell -ExecutionPolicy Bypass -File scripts\flash-guacamole-slot-a.ps1 -TestBoot
+    powershell -ExecutionPolicy Bypass -File scripts\flash-guacamole-slot-a.ps1 -FlashBoot -ConfirmFlash
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)]
-    [ValidateSet('DryRun', 'TestBoot', 'FlashBoot', 'DisableAvb')]
-    [string]$Mode,
-
-    [string]$BootImg,
-    [string]$DtboImg,
-    [string]$VbmetaImg,
-
-    [switch]$IncludeSlotB,
-    [switch]$ConfirmFlash
+    [string]$BootImage,
+    [string]$DtboImage,
+    [string]$VbmetaImage,
+    [switch]$DisableVbmeta,
+    [switch]$TestBoot,
+    [switch]$FlashBoot,
+    [switch]$ConfirmFlash,
+    [switch]$DryRun
 )
 
-Set-StrictMode -Version 3.0
-$ErrorActionPreference = 'Continue'
+$ErrorActionPreference = 'Stop'
 
-$ExpectedProduct = 'guacamole'
+$TargetDevice    = 'guacamole'
+$RejectedDevices  = @('guacamoles', 'guacamoleb', 'hotdog')
 
-# HARDCODED REDLINE BLOCKLIST - never write to any of these (base name or
-# _a/_b slot variant). Do not remove entries from this list.
-$RedlinePartitions = @(
-    'xbl', 'xbl_config', 'abl', 'tz', 'hyp',
-    'modem', 'modemst1', 'modemst2', 'fsg',
-    'persist', 'param', 'op2'
+# ---------------------------------------------------------------------------
+# REDLINE partition denylist (docs/09): flashing any of these can hard-brick
+# the phone (Qualcomm CrashDump; only EDL 9008 / MSMDownloadTool recovers).
+# Keep this list EXPLICIT and NEVER loosen it.
+# ---------------------------------------------------------------------------
+$script:RedlineDenylist = @(
+    '^xbl',      # xbl / xbl_config / xbl_config_a ... (bootchain)
+    '^abl',      # abl / abl_a / abl_b                (Android bootloader)
+    '^tz',       # tz / tz_a / tz_b                   (TrustZone)
+    '^hyp',      # hyp / hyp_a / hyp_b                (Hypervisor)
+    '^modem',    # modem / modem_a / modem_b / modemst1 / modemst2 (RF + NV)
+    '^fsg',      # fsg                                (RF)
+    '^persist',  # persist                            (fingerprint / factory calibration)
+    '^param',    # param                              (OnePlus factory data)
+    '^op2'       # op2                                (OnePlus factory data)
 )
 
-function LogInfo { param([string]$Message) Write-Host "[*] $Message" }
-function LogOk   { param([string]$Message) Write-Host "[+] $Message" -ForegroundColor Green }
-function LogWarn { param([string]$Message) Write-Host "[!] $Message" -ForegroundColor Yellow }
-function LogFail { param([string]$Message) Write-Host "[X] $Message" -ForegroundColor Red }
-function Die     { param([string]$Message) LogFail $Message; exit 1 }
+# Whitelist: the ONLY partitions this script may ever flash.
+$script:AllowedPartitions = @('boot_a', 'dtbo_a', 'vbmeta_a', 'vbmeta_b')
 
-function Test-IsRedlinePartition {
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+
+function Write-Info { param([string]$Message) Write-Host "[*] $Message" }
+function Write-Ok   { param([string]$Message) Write-Host "[+] $Message" -ForegroundColor Green }
+
+function Fail {
+    param([string]$Message)
+    Write-Host "[X] $Message" -ForegroundColor Red
+    Write-Host ''
+    exit 1
+}
+
+function Show-Usage {
+    Write-Host @'
+Usage:
+    flash-guacamole-slot-a.ps1 -DisableVbmeta [-DryRun]
+    flash-guacamole-slot-a.ps1 -TestBoot [-BootImage <path>] [-DryRun]
+    flash-guacamole-slot-a.ps1 -FlashBoot -ConfirmFlash [-BootImage <path>] [-DtboImage <path>] [-DryRun]
+
+Actions may be combined EXCEPT -TestBoot with -FlashBoot (mutually exclusive).
+Typical bring-up order (docs/05 T6.4):
+    1. -DisableVbmeta        (flash original vbmeta with AVB flags off)
+    2. -TestBoot             (RAM boot; repeat until 2 consecutive successes)
+    3. -FlashBoot -ConfirmFlash  (persistent boot_a flash, only after step 2)
+'@
+}
+
+function Assert-PartitionSafe {
     param([Parameter(Mandatory = $true)][string]$Partition)
-    $p    = $Partition.ToLowerInvariant()
-    $base = $p -replace '_(a|b)$', ''
-    return (($RedlinePartitions -contains $p) -or ($RedlinePartitions -contains $base))
-}
-
-function Resolve-ImageOrDie {
-    param([string]$Path, [string]$OptionName)
-    if (-not $Path) { return $null }
-    if (-not (Test-Path $Path)) { Die "$OptionName not found: $Path" }
-    return (Resolve-Path $Path).Path
-}
-
-# ---------------------------------------------------------------------------
-# 1. Tool check
-# ---------------------------------------------------------------------------
-if (-not (Get-Command fastboot -ErrorAction SilentlyContinue)) {
-    Die 'fastboot not found in PATH. Install Android platform-tools and retry.'
-}
-
-# ---------------------------------------------------------------------------
-# 2. Mode-specific parameter validation
-# ---------------------------------------------------------------------------
-$needsBootImg = ($Mode -eq 'DryRun' -or $Mode -eq 'TestBoot' -or $Mode -eq 'FlashBoot')
-if ($needsBootImg -and -not $BootImg) {
-    Die "$Mode requires -BootImg <hybris-boot.img>."
-}
-if ($Mode -eq 'DisableAvb' -and -not $VbmetaImg) {
-    Die 'DisableAvb requires -VbmetaImg <vbmeta.img> (use the backup from Phase 0).'
-}
-if ($Mode -eq 'FlashBoot' -and -not $ConfirmFlash) {
-    Die 'FlashBoot writes to boot_a - add -ConfirmFlash, and only after two successful RAM test boots (-Mode TestBoot).'
-}
-if ($Mode -ne 'DisableAvb' -and $IncludeSlotB) {
-    LogWarn '-IncludeSlotB only applies to DisableAvb mode; ignoring.'
-}
-
-$BootImg   = Resolve-ImageOrDie $BootImg   '-BootImg'
-$DtboImg   = Resolve-ImageOrDie $DtboImg   '-DtboImg'
-$VbmetaImg = Resolve-ImageOrDie $VbmetaImg '-VbmetaImg'
-
-# ---------------------------------------------------------------------------
-# 3. Device product check (T0.1 redline - abort on ANY other device)
-# ---------------------------------------------------------------------------
-$getvarOut = (& fastboot getvar product 2>&1) -join "`n"
-if ($getvarOut -match 'product:\s*(\S+)') {
-    $product = $Matches[1]
-} else {
-    Die "Could not read 'fastboot getvar product'. Is the phone in Bootloader/Fastboot mode? Output was: $getvarOut"
-}
-if ($product -ne $ExpectedProduct) {
-    Die "fastboot product='$product' but expected strictly '$ExpectedProduct'. REFUSING to continue (guacamoles / guacamoleb / hotdog are different phones)."
-}
-LogOk "fastboot product verified: $product"
-
-$slotOut = (& fastboot getvar current-slot 2>&1) -join "`n"
-if ($slotOut -match 'current-slot:\s*(\S+)') { LogInfo "current active slot: $($Matches[1])" }
-$unlockedOut = (& fastboot getvar unlocked 2>&1) -join "`n"
-if ($unlockedOut -match 'unlocked:\s*(\S+)') { LogInfo "bootloader unlocked: $($Matches[1])" }
-
-# ---------------------------------------------------------------------------
-# 4. Build the plan
-# ---------------------------------------------------------------------------
-$plan = New-Object System.Collections.Generic.List[string]
-if ($Mode -eq 'TestBoot') {
-    $plan.Add(('fastboot boot "{0}"' -f $BootImg))
-}
-elseif ($Mode -eq 'DisableAvb') {
-    $plan.Add(('fastboot --disable-verity --disable-verification flash vbmeta_a "{0}"' -f $VbmetaImg))
-    if ($IncludeSlotB) {
-        $plan.Add(('fastboot --disable-verity --disable-verification flash vbmeta_b "{0}"' -f $VbmetaImg))
-    }
-}
-else {
-    # DryRun previews the exact FlashBoot plan
-    $plan.Add(('fastboot flash boot_a "{0}"' -f $BootImg))
-    if ($DtboImg)   { $plan.Add(('fastboot flash dtbo_a "{0}"' -f $DtboImg)) }
-    if ($VbmetaImg) { $plan.Add(('fastboot flash vbmeta_a "{0}"' -f $VbmetaImg)) }
-}
-
-# Static self-check: the plan must never target a redline partition.
-# This guards against future edits to this script.
-foreach ($cmd in $plan) {
-    if ($cmd -match 'flash\s+([A-Za-z0-9_]+)') {
-        $target = $Matches[1]
-        if (Test-IsRedlinePartition $target) {
-            Die "REDLINE VIOLATION: plan targets '$target' which is in the anti-brick blocklist ($($RedlinePartitions -join ', ')). Aborting."
+    foreach ($pattern in $script:RedlineDenylist) {
+        if ($Partition -match $pattern) {
+            Fail ("REDLINE partition '$Partition' matches denylist rule '$pattern' - REFUSING. " +
+                  'Flashing it can hard-brick the phone (EDL 9008-only recovery, docs/09).')
         }
     }
-}
-
-# ---------------------------------------------------------------------------
-# 5. Show plan / execute
-# ---------------------------------------------------------------------------
-LogInfo "mode: $Mode"
-LogInfo 'planned commands:'
-foreach ($cmd in $plan) { Write-Host "    $cmd" }
-
-if ($Mode -eq 'DryRun') {
-    LogOk 'dry run complete - nothing was executed.'
-    LogInfo 'safe order: -Mode TestBoot (RAM boot, zero risk) -> two stable boots -> -Mode FlashBoot -ConfirmFlash.'
-    exit 0
-}
-
-foreach ($cmd in $plan) {
-    LogInfo "executing: $cmd"
-    Invoke-Expression -Command $cmd
-    if ($LASTEXITCODE -ne 0) {
-        Die "fastboot command failed (exit $LASTEXITCODE): $cmd"
+    if ($script:AllowedPartitions -notcontains $Partition) {
+        Fail ("partition '$Partition' is not in the whitelist ($($script:AllowedPartitions -join ', ')). " +
+              'This script intentionally refuses to flash anything else.')
     }
 }
 
-if ($Mode -eq 'TestBoot') {
-    LogOk 'RAM test boot issued - NOTHING was written to flash.'
-    LogInfo 'the phone should now boot hybris; watch for RNDIS at 192.168.2.15 (telnet 2323 early shell, or ssh once up).'
-    LogInfo 'a plain reboot returns to the previously installed system.'
+function Get-FastbootVar {
+    param([Parameter(Mandatory = $true)][string]$Name)
+    $output = & fastboot getvar $Name 2>&1 | Out-String
+    if ($output -match "$($Name):\s*(\S+)") { return $Matches[1] }
+    return $null
 }
-elseif ($Mode -eq 'DisableAvb') {
-    LogOk 'AVB 2.0 verity/verification disabled on vbmeta.'
-    LogInfo 'next step: -Mode TestBoot -BootImg <hybris-boot.img> for a zero-risk RAM boot.'
+
+function Invoke-Fastboot {
+    param([Parameter(Mandatory = $true)][string[]]$FastArgs)
+    $cmdLine = 'fastboot ' + ($FastArgs -join ' ')
+    if ($DryRun) {
+        Write-Host "    [dryrun] $cmdLine"
+        return
+    }
+    Write-Host "    > $cmdLine"
+    $output = & fastboot @FastArgs 2>&1 | Out-String
+    $text = $output.TrimEnd()
+    if ($text) { Write-Host "      $text" }
+    if ($LASTEXITCODE -ne 0 -or $output -match 'FAILED') {
+        Fail "$cmdLine failed (exit code $LASTEXITCODE)."
+    }
+}
+
+function Invoke-FastbootFlash {
+    param(
+        [Parameter(Mandatory = $true)][string]$Partition,
+        [Parameter(Mandatory = $true)][string]$Image,
+        [string[]]$ExtraArgs = @()
+    )
+    Assert-PartitionSafe -Partition $Partition
+    $fastArgs = @()
+    if ($ExtraArgs.Count -gt 0) { $fastArgs += $ExtraArgs }
+    $fastArgs += @('flash', $Partition, $Image)
+    Invoke-Fastboot -FastArgs $fastArgs
+}
+
+function Resolve-RequiredFile {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$What
+    )
+    if (-not (Test-Path -LiteralPath $Path)) {
+        if ($DryRun) {
+            Write-Host "[!] $What not found at '$Path' (continuing in dry-run mode)" -ForegroundColor Yellow
+            return $Path
+        }
+        Fail "$What not found: '$Path'"
+    }
+    return (Resolve-Path -LiteralPath $Path).Path
+}
+
+Write-Host '=== OnePlus 7 Pro (guacamole) Slot A safe flasher (Phase 6 / T6.4) ==='
+if ($DryRun) { Write-Host '--- DRY RUN: no fastboot command will be executed ---' }
+Write-Host ''
+
+# --- 1. argument semantics ----------------------------------------------------
+if (-not ($DisableVbmeta -or $TestBoot -or $FlashBoot)) {
+    Show-Usage
+    Fail 'Pick at least one action: -DisableVbmeta, -TestBoot or -FlashBoot.'
+}
+if ($TestBoot -and $FlashBoot) {
+    Fail '-TestBoot and -FlashBoot are mutually exclusive. Test-boot from RAM first; flash boot_a only after it is proven.'
+}
+if ($FlashBoot -and -not $ConfirmFlash) {
+    Fail ('-FlashBoot PERSISTENTLY overwrites boot_a. Per docs/05 T6.4 it is only allowed after 2 consecutive ' +
+          "successful 'fastboot boot' test boots. Re-run with -FlashBoot -ConfirmFlash if you really mean it.")
+}
+
+# --- 2. fastboot available ------------------------------------------------------
+if (-not (Get-Command fastboot -ErrorAction SilentlyContinue)) {
+    Fail 'fastboot was not found in PATH. Install Android platform-tools and retry.'
+}
+
+$fbDevices = @(& fastboot devices 2>$null | Where-Object { $_ -match '\S' })
+$deviceOnline = $true
+if ($fbDevices.Count -eq 0) {
+    if ($DryRun) {
+        Write-Host '[!] no fastboot device connected - continuing in dry-run mode' -ForegroundColor Yellow
+        $deviceOnline = $false
+    }
+    else {
+        Fail 'No fastboot device detected. Reboot to bootloader first: adb reboot bootloader (or Vol- + Power from power-off).'
+    }
+}
+elseif ($fbDevices.Count -gt 1) {
+    Fail "Multiple fastboot devices detected: $($fbDevices -join ' | '). Disconnect all but the guacamole."
 }
 else {
-    LogOk 'flash complete. Reboot with: fastboot reboot'
-    LogInfo 'if the phone does not boot: fastboot set_active b && fastboot reboot (slot B rescue), or see docs/09-human-operator-and-edl-unbrick.md.'
+    Write-Info "fastboot device: $($fbDevices[0])"
 }
-exit 0
+
+# --- 3. STRICT product check (anti-brick redline) --------------------------------
+if ($deviceOnline) {
+    $product = Get-FastbootVar -Name 'product'
+    if (-not $product) {
+        Fail "Could not read 'fastboot getvar product'. Make sure the device is in bootloader mode."
+    }
+    if ($RejectedDevices -contains $product) {
+        $reason = switch ($product) {
+            'guacamoles' { 'OnePlus 7 Pro 5G' }
+            'guacamoleb' { 'OnePlus 7' }
+            'hotdog'     { 'OnePlus 7T Pro' }
+        }
+        Fail ("REDLINE VIOLATION: fastboot product is '$product' ($reason). " +
+              'ABORT ALL porting operations immediately - guacamole images WILL brick this device.')
+    }
+    if ($product -ne $TargetDevice) {
+        Fail "fastboot product is '$product', expected exactly 'guacamole'. Refusing to continue."
+    }
+    Write-Ok "product check passed: $product"
+}
+else {
+    Write-Host '[!] skipping product check (no device online, dry-run only)' -ForegroundColor Yellow
+}
+
+# --- 4. image path resolution ------------------------------------------------------
+if ([string]::IsNullOrWhiteSpace($BootImage)) {
+    $candidates = @(
+        (Join-Path $RepoRoot 'hybris-boot.img'),
+        (Join-Path $RepoRoot 'downloads\hybris-boot.img')
+    )
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate) { $BootImage = $candidate; break }
+    }
+    if ([string]::IsNullOrWhiteSpace($BootImage)) {
+        $BootImage = $candidates[0]
+        Write-Host "[!] hybris-boot.img not found at any default location " -ForegroundColor Yellow
+        Write-Host ("    looked for: " + ($candidates -join ' ; ') + " - pass -BootImage explicitly") -ForegroundColor Yellow
+    }
+}
+if ([string]::IsNullOrWhiteSpace($VbmetaImage)) {
+    $VbmetaImage = Join-Path $RepoRoot 'backups\vbmeta_a.img'
+}
+
+if ($DisableVbmeta) {
+    $VbmetaImage = Resolve-RequiredFile -Path $VbmetaImage -What 'vbmeta image (from Phase 0 backup)'
+}
+if ($TestBoot -or $FlashBoot) {
+    $BootImage = Resolve-RequiredFile -Path $BootImage -What 'hybris-boot.img'
+}
+if ($FlashBoot -and -not [string]::IsNullOrWhiteSpace($DtboImage)) {
+    $DtboImage = Resolve-RequiredFile -Path $DtboImage -What 'dtbo.img'
+}
+Write-Host ''
+
+# --- 5. execute actions (order fixed by docs/05 T6.4) --------------------------------
+if ($DisableVbmeta) {
+    Write-Info 'disabling AVB 2.0 on vbmeta_a + vbmeta_b (original vbmeta + --disable-verity --disable-verification)'
+    Invoke-FastbootFlash -Partition 'vbmeta_a' -Image $VbmetaImage -ExtraArgs @('--disable-verity', '--disable-verification')
+    Invoke-FastbootFlash -Partition 'vbmeta_b' -Image $VbmetaImage -ExtraArgs @('--disable-verity', '--disable-verification')
+    Write-Ok 'AVB 2.0 verification disabled on both slots'
+}
+
+if ($TestBoot) {
+    Write-Info 'RAM-only test boot of hybris-boot.img (nothing is flashed; a crash reverts on reboot)'
+    Invoke-Fastboot -FastArgs @('boot', $BootImage)
+    Write-Ok 'test boot issued - device is booting hybris-boot.img from RAM'
+    Write-Info 'watch for the USB RNDIS adapter; phone side expects 192.168.2.15 (telnet 2323 / ssh defaultuser@192.168.2.15)'
+    Write-Info 'if it hangs at the logo: hold Vol+ + Power 10-15s to force reboot, then Vol- + Power for Fastboot'
+    Write-Info 'flash with -FlashBoot -ConfirmFlash only after 2 consecutive successful test boots (docs/05 T6.4)'
+}
+
+if ($FlashBoot) {
+    Write-Host 'WARNING: persistently overwriting boot_a (bootloader slot A)' -ForegroundColor Yellow
+    Invoke-FastbootFlash -Partition 'boot_a' -Image $BootImage
+    if (-not [string]::IsNullOrWhiteSpace($DtboImage)) {
+        Invoke-FastbootFlash -Partition 'dtbo_a' -Image $DtboImage
+    }
+    Write-Ok ('boot_a flashed' + $(if ($DtboImage) { ' (+ dtbo_a)' } else { '' }) + ' - reboot with: fastboot reboot')
+    Write-Info 'rollback path if it does not boot (docs/09 level 2):'
+    Write-Host '    fastboot flash boot_a  backups\boot_a.img'
+    Write-Host '    fastboot flash dtbo_a  backups\dtbo_a.img'
+    Write-Host '    fastboot flash vbmeta_a backups\vbmeta_a.img'
+}
+
+Write-Host ''
+Write-Host '=== done ==='
