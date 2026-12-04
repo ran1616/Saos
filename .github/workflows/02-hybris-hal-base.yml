@@ -262,6 +262,7 @@ jobs:
             bionic/libc/include \
             bionic/libc/private \
             system/core \
+            system/tools/mkbootimg \
             system/media \
             hardware/libhardware \
             hardware/libhardware_legacy \

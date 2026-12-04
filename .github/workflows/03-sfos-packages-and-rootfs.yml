@@ -93,17 +93,38 @@ jobs:
           if [ -d build/make/core ] && [ ! -e build/core ]; then
             ln -s make/core build/core
           fi
-          [ -f build/make/tools/fs_config/fs_config_generator.py ] \
-            || echo "::warning::build/make/tools/fs_config/fs_config_generator.py missing from HAL base archive"
-          [ -f build/make/tools/fs_config/fs_config_generator.py ] \
-            && chmod +x build/make/tools/fs_config/fs_config_generator.py
+          # Run #6 教训：hybris-18.1 树内 build/make/tools/fs_config/fs_config_generator.py
+          # 本身是 Python 2 语法（print 语句 + import ConfigParser），Run #5 的 shebang
+          # python->python3 重写使其真正进入执行后，在 sb2 的 Python 3.8.18 下报
+          # SyntaxError: Missing parentheses in call to print。LineageOS/android_build
+          # commit 216978e7c4bc20df2464e88f72f98bd302b419fd 的版本原生兼容 Python 3.8，
+          # 可正确解析 Android 11 的 android_filesystem_config.h；pinned 下载覆盖树内
+          # 旧版，并做宿主侧冒烟验证（aidarray 输出必须含 android_id_count，失败即本步失败）。
+          curl -fsSL \
+            https://raw.githubusercontent.com/LineageOS/android_build/216978e7c4bc20df2464e88f72f98bd302b419fd/tools/fs_config/fs_config_generator.py \
+            -o build/make/tools/fs_config/fs_config_generator.py
+          chmod +x build/make/tools/fs_config/fs_config_generator.py
+          python3 build/make/tools/fs_config/fs_config_generator.py aidarray \
+            system/core/libcutils/include/private/android_filesystem_config.h \
+            | grep -q android_id_count
 
-          # Run #5 教训：fs_config_generator.py 的 shebang 为 #!/usr/bin/env python，
-          # 而 Sailfish 4.6.0.13 的 sb2 tooling/target 内只有 python3 没有 python，
+          # 主动补缺（审计 droid-hal-device.inc 发现）：android_version_major >= 11 时
+          # %install 会安装 system/tools/mkbootimg/mkbootimg.py，但该目录不在既有
+          # Stage 2 Release 归档内（02 的 PACK_PATHS 已同步补上供未来归档；此处兜底
+          # 存量归档）。缺失时从 LineageOS lineage-18.1 浅克隆并剔除 .git。
+          if [ ! -d system/tools/mkbootimg ]; then
+            git clone --depth=1 -b lineage-18.1 \
+              https://github.com/LineageOS/android_system_tools_mkbootimg.git system/tools/mkbootimg
+            rm -rf system/tools/mkbootimg/.git
+          fi
+
+          # Run #5 教训：python 脚本的 shebang 为 #!/usr/bin/env python，而 Sailfish
+          # 4.6.0.13 的 sb2 tooling/target 内只有 python3 没有 python，
           # /usr/bin/env: python 直接报 No such file or directory。统一重写为
-          # python3（覆盖 build/make/tools/fs_config/ 与 system/core/mkbootimg/
-          # 下全部 python 脚本；目录缺失时 find 容错跳过，xargs -r 防空列表）。
-          find build/make/tools/fs_config system/core/mkbootimg -type f -name "*.py" 2>/dev/null \
+          # python3（覆盖 build/make/tools/fs_config/、system/core/mkbootimg/ 与
+          # system/tools/mkbootimg/ 下全部 python 脚本；目录缺失时 find 容错跳过，
+          # xargs -r 防空列表）。
+          find build/make/tools/fs_config system/core/mkbootimg system/tools/mkbootimg -type f -name "*.py" 2>/dev/null \
             | xargs -r sed -i '1s|^#!/usr/bin/env python$|#!/usr/bin/env python3|'
 
           mkdir -p rpm hybris
