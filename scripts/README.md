@@ -118,7 +118,7 @@ scp defaultuser@192.168.2.15:/tmp/guacamole-firstboot-diag-*.tar.gz .
 PASS/WARN/FAIL 汇总表（含针对性修复提示）：
 
 - **T7.1** 显示：`panel0-backlight`（`max_brightness=1023` 10-bit 校验）、当前亮度、`mce` 服务与
-  `20hybris-led.ini` 映射、HWC2 节点（`/dev/dri/card0`、`/dev/kgsl-3d0`）、Lipstick 用户会话、90Hz 面板 mode；
+  `90-guacamole-led.ini` 映射、HWC2 节点（`/dev/dri/card0`、`/dev/kgsl-3d0`）、Lipstick 用户会话、90Hz 面板 mode；
 - **T7.2** 基带：QMI 守护链（`qrtr-ns`/`pd-mapper`/`rmt_storage`/`tftp_server`/`per_mgr`/`qcrild`）、
   `firmware_mnt`/`persist` 挂载、`ofono` 服务、双卡 `/ril_0`/`/ril_1` 注册与三份 dual-SIM 配置；
 - **T7.3** 无线：`qca_cld3_wlan.ko` / `boot_wlan` 触发源、`wlan-module-load.service`、`wlan0` 网卡与固件加载、

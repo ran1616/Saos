@@ -167,7 +167,7 @@ verify_display() {
                     "max_brightness=${max} (10-bit panel as expected)" "" ;;
             4095) record T7.1 display "backlight node + max_brightness" WARN \
                     "max_brightness=${max} (4095 variant kernel - update mce map)" \
-                    "If brightness steps feel coarse, adjust 20hybris-led.ini mapping" ;;
+                    "If brightness steps feel coarse, adjust 90-guacamole-led.ini mapping" ;;
             *) record T7.1 display "backlight node + max_brightness" WARN \
                     "max_brightness=${max} (expected 1023, some kernels 4095)" \
                     "Confirm panel dts backing /sys/class/backlight/panel0-backlight" ;;
@@ -204,14 +204,14 @@ verify_display() {
     fi
 
     # 4. mce backlight config (top hidden cause of black screens)
-    local mceini=/etc/mce/20hybris-led.ini
+    local mceini=/etc/mce/90-guacamole-led.ini
     if [ -r "$mceini" ] && grep -q 'panel0-backlight' "$mceini" 2>/dev/null; then
-        record T7.1 display "mce backlight config (20hybris-led.ini)" PASS \
+        record T7.1 display "mce backlight config (90-guacamole-led.ini)" PASS \
                 "BacklightDirectory points at panel0-backlight" ""
     else
-        record T7.1 display "mce backlight config (20hybris-led.ini)" FAIL \
+        record T7.1 display "mce backlight config (90-guacamole-led.ini)" FAIL \
                 "missing or not mapping panel0-backlight" \
-                "Install sparse/etc/mce/20hybris-led.ini from droid-configs"
+                "Install sparse/etc/mce/90-guacamole-led.ini from droid-configs"
     fi
 
     # 5. HWC2 prerequisites: DRM + KGSL nodes
