@@ -112,8 +112,11 @@ jobs:
           # build_packages.sh 的非零退出，导致 Step 假绿且无 rootfs 产出。此处 pipefail
           # 传递真实退出码，|| 捕获以便先完成产物存在性判定再决定最终退出码。
           docker_status=0
+          # Run #3 教训：sb2 只把 /home（/home/mersdk/...）与 /tmp 映射进 target 根，
+          # 任意顶层路径（如 /android）在 sb2 内不存在，mb2 报
+          # "Unable to open /android/.mb2/spec"。ANDROID_ROOT 必须落在 /home/mersdk 下。
           docker run --rm --privileged --log-driver=none \
-            -v /mnt/sfos_work/android:/android \
+            -v /mnt/sfos_work/android:/home/mersdk/hadk \
             -v /mnt/sfos_work/output:/output \
             -e RELEASE="$SFOS_RELEASE" \
             -e VENDOR="oneplus" \
@@ -138,10 +141,21 @@ jobs:
               # ~/.hadk.env 的 CI 等价物：上游 HADK 变量由 docker -e 注入并在此显式
               # export（不 source 镜像内可能残留的 ~/.hadk.env，避免覆盖 CI 注入值）。
               # 上游 build_packages.sh --mic 要求 RELEASE 非空、EXTRA_NAME 可为空。
-              export ANDROID_ROOT=/android
+              # Run #3 教训：ANDROID_ROOT 必须位于 /home/mersdk 之下——sb2 只把
+              # /home 与 /tmp 映射进 target 根，/android 等顶层路径在 sb2 内不存在。
+              export ANDROID_ROOT=/home/mersdk/hadk
               export HADK_TARGET="${VENDOR}-${DEVICE}-${PORT_ARCH}"
               export SDK_TARGET="SailfishOS-${RELEASE}-${PORT_ARCH}"
               export EXTRA_NAME="${EXTRA_NAME:-}"
+
+              # Run #3 教训：set -e 下 build_packages.sh 一旦失败容器立即退出，
+              # droid-hal-guacamole.log 等构建日志来不及复制到 /output。EXIT trap
+              # 保证 $ANDROID_ROOT 下（depth 3）的 *.log 无论成败总是落盘 /output。
+              copy_logs_to_output() {
+                find "$ANDROID_ROOT" -maxdepth 3 -name "*.log" -type f \
+                  -exec cp {} /output/ \; 2>/dev/null || true
+              }
+              trap copy_logs_to_output EXIT
 
               cd "$ANDROID_ROOT"
 
@@ -165,11 +179,12 @@ jobs:
                 exit 1
               }
 
-              # Run #2 教训：宿主 runner(uid 1001) 建的 /android、/output 挂载进容器后
-              # 仍归 1001，mersdk(uid 100000) 无写权限，git init 与 build_packages.sh 写
-              # /android/external/libhybris/.git、/android/hybris/mw、/android/droid-local-repo
-              # 等全部 Permission denied。sudo 验证通过后立即把两挂载点归还当前用户。
-              sudo chown -R "$(id -u):$(id -g)" /android /output
+              # Run #2 教训：宿主 runner(uid 1001) 建的构建树挂载进容器后仍归 1001，
+              # mersdk(uid 100000) 无写权限，git init 与 build_packages.sh 写
+              # $ANDROID_ROOT/external/libhybris/.git、$ANDROID_ROOT/hybris/mw、
+              # $ANDROID_ROOT/droid-local-repo 等全部 Permission denied。sudo 验证
+              # 通过后立即把挂载点（/home/mersdk/hadk 与 /output）归还当前用户。
+              sudo chown -R "$(id -u):$(id -g)" /home/mersdk/hadk /output
 
               # Run #1 教训：mersdk 用户裸跑 zypper 无 root 权限必然失败（被 || true
               # 掩盖后 createrepo_c 等未装上，--mic 阶段 createrepo_c || die 才爆）。
@@ -179,9 +194,12 @@ jobs:
               # 将容器内置的 SailfishOS-$RELEASE-aarch64 Target 映射为 $VENDOR-$DEVICE-$PORT_ARCH。
               # Run #2 诊断：sb2-config -l 仅见 SailfishOS-4.6.0.13-aarch64[.default]，
               # oneplus-guacamole-aarch64 不存在；映射后必须打印现场核验。
-              if ! sb2-config -l 2>/dev/null | grep -qx "$HADK_TARGET"; then
+              # Run #3 核实：上游 util.sh 的 mb2 调用为 -t $VENDOR-$DEVICE-$PORT_ARCH
+              # （显式指定），不依赖 .default；但 sb2-config -l 列 default target 时带
+              # .default 后缀，故此处须宽容匹配（带不带后缀均算已存在），否则会误删重建。
+              if ! sb2-config -l 2>/dev/null | grep -Eq "^${HADK_TARGET}(\.default)?$"; then
                 echo "mapping sb2 target: $SDK_TARGET -> $HADK_TARGET"
-                if [ -d "$HOME/.scratchbox2/$SDK_TARGET" ]; then
+                if [ -d "$HOME/.scratchbox2/$SDK_TARGET" ] || [ -d "$HOME/.scratchbox2/$SDK_TARGET.default" ]; then
                   rm -rf "$HOME/.scratchbox2/$HADK_TARGET"
                   cp -a "$HOME/.scratchbox2/$SDK_TARGET" "$HOME/.scratchbox2/$HADK_TARGET"
                   sed -i "s|$SDK_TARGET|$HADK_TARGET|g" "$HOME/.scratchbox2/$HADK_TARGET/sb2.config" 2>/dev/null || true
@@ -190,8 +208,9 @@ jobs:
                   sudo ln -s "/srv/mer/targets/$SDK_TARGET" "/srv/mer/targets/$HADK_TARGET"
                 fi
                 # 原 SDK Target 为默认目标（sb2-config -l 带 .default 后缀）时，把映射出的
-                # $HADK_TARGET 一并设为默认，保证裸 sb2 调用也命中设备 Target。
-                if sb2-config -l 2>/dev/null | grep -qx "$SDK_TARGET.default"; then
+                # $HADK_TARGET 一并设为默认，保证裸 sb2 调用也命中设备 Target（mb2 虽显式
+                # -t 指定，但 sb2-config -d 一并设置无害且利于裸 sb2 诊断命令）。
+                if sb2-config -l 2>/dev/null | grep -Eq "^${SDK_TARGET}(\.default)?$"; then
                   sb2-config -d "$HADK_TARGET" || true
                 fi
               fi
@@ -199,6 +218,19 @@ jobs:
               ls -la "$HOME/.scratchbox2" 2>&1 || true
               echo "--- sb2-config -l (after target mapping) ---"
               sb2-config -l 2>&1 || true
+
+              # Run #3 教训：sb2 只把 /home 与 /tmp 映射进 target 根，/android 等任意
+              # 顶层路径在 target 内不存在，mb2 报 "Unable to open /android/.mb2/spec"。
+              # ANDROID_ROOT 改挂 /home/mersdk/hadk 后，构建前先验证 target 内可见
+              # 构建树（rpm/ 下有 dhd 与 spec），不可见则立刻失败并打印现场。
+              if ! sb2 -t "$HADK_TARGET" ls -la "$ANDROID_ROOT/rpm" >/dev/null 2>&1; then
+                echo "FATAL: $ANDROID_ROOT/rpm is not visible inside sb2 target $HADK_TARGET (sb2 maps only /home and /tmp into the target root; ANDROID_ROOT must live under /home)" >&2
+                echo "--- sb2 -t $HADK_TARGET ls -la $ANDROID_ROOT (diagnostic) ---"
+                sb2 -t "$HADK_TARGET" ls -la "$ANDROID_ROOT" 2>&1 || true
+                exit 1
+              fi
+              echo "--- sb2 -t $HADK_TARGET ls -la $ANDROID_ROOT/rpm (pre-build check) ---"
+              sb2 -t "$HADK_TARGET" ls -la "$ANDROID_ROOT/rpm"
 
               # HAL base 归档剔除了 .git；droid-hal-device.inc / build_packages.sh 的
               # mw 版本探测（libhybris、droidmedia）依赖 git describe --tags，
