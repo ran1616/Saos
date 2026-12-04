@@ -1,6 +1,0 @@
-Description: Jolla Configuration pattern for OnePlus 7 Pro (guacamole)
-Name: jolla-configuration-guacamole
-Requires:
-  - patterns-sailfish-configuration-common
-  - jolla-hw-adaptation-guacamole
-Summary: Jolla Configuration OnePlus 7 Pro (guacamole)

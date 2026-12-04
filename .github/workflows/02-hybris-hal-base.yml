@@ -238,16 +238,26 @@ jobs:
         run: |
           cd /mnt/habuild/android
           # 收集 droid-hal-device.inc (--droid-hal) 所需的源码头文件树 + 编译产物（剔除 .git 与 *.o 减体积）
+          # Stage 3 (--droid-hal) 对源码树的硬依赖：KERNEL_OBJ 需整棵（.config /
+          # include/config/kernel.release / modules.builtin 供 droid-hal-device.inc 使用），
+          # obj/ROOT/hybris-boot_intermediates 供 boot-initramfs.gz，obj/include 供
+          # droid-devel 头文件，build/make 供 version_defaults.mk 与 fs_config_generator.py，
+          # hybris/mer-kernel-check 供 mer_verify_kernel_config，kernel 供 /boot/kernel-*
           PACK_PATHS=()
           for p in \
             out/target/product/guacamole/hybris-boot.img \
             out/target/product/guacamole/dtbo.img \
+            out/target/product/guacamole/kernel \
             out/target/product/guacamole/system \
             out/target/product/guacamole/vendor \
             out/target/product/guacamole/root \
-            out/target/product/guacamole/obj/KERNEL_OBJ/usr \
+            out/target/product/guacamole/obj/KERNEL_OBJ \
+            out/target/product/guacamole/obj/ROOT/hybris-boot_intermediates \
+            out/target/product/guacamole/obj/include \
             device/oneplus \
             hybris/hybris-boot \
+            hybris/mer-kernel-check \
+            build/make \
             bionic/libc/include \
             bionic/libc/private \
             system/core \
@@ -263,7 +273,8 @@ jobs:
             external/libhybris; do
             [ -e "$p" ] && PACK_PATHS+=("$p")
           done
-          tar --exclude=".git" --exclude="*.o" -I "zstd -T0 -6" \
+          tar --exclude=".git" --exclude="*.o" --exclude="*.cmd" --exclude="vmlinux*" \
+            -I "zstd -T0 -6" \
             -cf /mnt/habuild/out_release/guacamole-hybris-hal-base.tar.zst "${PACK_PATHS[@]}"
 
           cp out/target/product/guacamole/hybris-boot.img /mnt/habuild/out_release/

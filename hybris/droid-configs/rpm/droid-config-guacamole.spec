@@ -1,15 +1,12 @@
 %define device guacamole
 %define vendor oneplus
 
-%define vendor_pretty OnePlus
 %define device_pretty OnePlus 7 Pro
+%define vendor_pretty OnePlus
 
-%define dcd_path ./
+# 1440x3120 AMOLED (~516 ppi)
 %define pixel_ratio 3.0
 
-%define have_modem 1
-
-Provides: droid-config-guacamole
-Provides: hadk-version-adaptation
-
 %include droid-configs-device/droid-configs.inc
+%include patterns/patterns-sailfish-device-adaptation-guacamole.inc
+%include patterns/patterns-sailfish-device-configuration-guacamole.inc

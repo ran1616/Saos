@@ -22,6 +22,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: stage3-sfos-packages-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-sfos-image:
     runs-on: ubuntu-22.04
@@ -36,22 +40,46 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Reclaim Runner Disk Space
+        timeout-minutes: 10
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/share/swift
           sudo docker system prune -af --volumes || true
-          sudo apt-get update && sudo apt-get install -y zstd
+
+          # zstd 在 ubuntu-22.04 Runner 已预装；仅缺失时才走 APT（Run #10 教训：
+          # 第三方 APT 源偶发无超时卡死，必须 -o Dir::Etc::sourceparts=- 忽略之）
+          if ! command -v zstd >/dev/null 2>&1; then
+            echo "zstd missing, installing via Ubuntu core APT sources only"
+            sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get \
+              -o Dir::Etc::sourceparts="-" \
+              -o Acquire::http::Timeout=15 \
+              -o Acquire::https::Timeout=15 \
+              -o Acquire::Retries=3 \
+              update
+            sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get \
+              -o Dir::Etc::sourceparts="-" \
+              -o Acquire::http::Timeout=15 \
+              -o Acquire::https::Timeout=15 \
+              -o Acquire::Retries=3 \
+              -o Dpkg::Options::="--force-confdef" \
+              -o Dpkg::Options::="--force-confold" \
+              install -y --no-install-recommends zstd
+          else
+            echo "zstd already pre-installed; skipping apt-get."
+          fi
           df -h
 
       - name: Download Cached Hybris HAL Base from GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p /mnt/sfos_work/android /mnt/sfos_work/output /mnt/sfos_work/downloads
-          gh release download "$HAL_RELEASE_TAG" \
+          sudo mkdir -p /mnt/sfos_work/android /mnt/sfos_work/output /mnt/sfos_work/downloads
+          sudo chown -R "$USER:$USER" /mnt/sfos_work
+          gh release download --repo "$GITHUB_REPOSITORY" "$HAL_RELEASE_TAG" \
             -p "guacamole-hybris-hal-base.tar.zst" \
             -p "hybris-boot.img" \
             -D /mnt/sfos_work/downloads
           tar -I zstd -xf /mnt/sfos_work/downloads/guacamole-hybris-hal-base.tar.zst -C /mnt/sfos_work/android
+          df -h
 
       - name: Prepare rpm/dhd, droid-configs-device & Executable Permissions
         run: |
@@ -78,7 +106,7 @@ jobs:
 
       - name: Build RPMs & Rootfs inside Sailfish Platform SDK Docker (--privileged for mic)
         run: |
-          docker run --rm --privileged \
+          docker run --rm --privileged --log-driver=none \
             -v /mnt/sfos_work/android:/android \
             -v /mnt/sfos_work/output:/output \
             -e RELEASE="$SFOS_RELEASE" \
@@ -91,8 +119,17 @@ jobs:
               export HADK_TARGET="${VENDOR}-${DEVICE}-${PORT_ARCH}"
               export SDK_TARGET="SailfishOS-${RELEASE}-${PORT_ARCH}"
 
-              sudo zypper --non-interactive ref
-              sudo zypper --non-interactive in -y android-tools-hadk createrepo_c kmod cpio bsdtar || true
+              cd "$ANDROID_ROOT"
+
+              # 容器以 root 运行而 SDK 镜像可能未带 sudo；build_packages.sh / droid-hal-device.inc
+              # 内部多处调用 sudo（如 sudo mic create），装一个透传 shim 兜底
+              if ! command -v sudo >/dev/null 2>&1; then
+                printf "#!/bin/sh\nexec \"\$@\"\n" > /usr/bin/sudo
+                chmod +x /usr/bin/sudo
+              fi
+
+              zypper --non-interactive refresh || true
+              zypper --non-interactive install -y android-tools-hadk createrepo_c kmod cpio bsdtar || true
 
               # 将容器内置的 SailfishOS-$RELEASE-aarch64 Target 映射为 $VENDOR-$DEVICE-$PORT_ARCH
               if ! sb2-config -l 2>/dev/null | grep -qx "$HADK_TARGET"; then
@@ -105,7 +142,27 @@ jobs:
                 fi
               fi
 
-              cd "$ANDROID_ROOT"
+              # HAL base 归档剔除了 .git；droid-hal-device.inc / build_packages.sh 的
+              # mw 版本探测（libhybris、droidmedia）依赖 git describe --tags，
+              # 这里对无 .git 的树补一个带 tag 的本地仓库
+              tag_local_tree() {
+                _dir="$1"; _tag="$2"
+                [ -d "$_dir" ] || return 0
+                if [ ! -e "$_dir/.git" ]; then
+                  (
+                    cd "$_dir"
+                    git init -q .
+                    git config user.email sdk@localhost
+                    git config user.name "Platform SDK"
+                    git add -A 2>/dev/null || true
+                    git commit -qm "local snapshot" 2>/dev/null || true
+                    git tag -f "$_tag" 2>/dev/null || true
+                  ) || true
+                fi
+              }
+              tag_local_tree "$ANDROID_ROOT/external/libhybris" "0.0.5.1"
+              tag_local_tree "$ANDROID_ROOT/external/droidmedia" "0.0.5.1"
+
               ./rpm/dhd/helpers/build_packages.sh --droid-hal
               ./rpm/dhd/helpers/build_packages.sh --configs
               # 非交互执行 --mw，使用 { yes || true; } 防止 set -o pipefail 下 SIGPIPE(141) 误判失败
@@ -113,7 +170,14 @@ jobs:
               ./rpm/dhd/helpers/build_packages.sh --gg
               ./rpm/dhd/helpers/build_packages.sh --version
               ./rpm/dhd/helpers/build_packages.sh --mic
-              cp -r sfe-guacamole-*/* /output/ 2>/dev/null || true
+
+              # mic 产物落点：--outdir=SailfishOS-<flavour>-<release>-<device>/（fs 镜像目录）与
+              # --pack-to=sfe-<device>-<release>.tar.bz2（$ANDROID_ROOT 下）；两者都收集。
+              # 各子命令日志分布在 $ANDROID_ROOT、hybris/、external/*/、hybris/mw/*/ 下
+              shopt -s nullglob
+              cp -r SailfishOS-*"$DEVICE"*/. /output/ 2>/dev/null || true
+              cp sfe-"$DEVICE"-*.tar.bz2 /output/ 2>/dev/null || true
+              find . -maxdepth 3 -name "*.log" -type f -exec cp {} /output/ \; 2>/dev/null || true
             ' 2>&1 | tee /mnt/sfos_work/output/sfos_rpm_mic.log
 
           cp /mnt/sfos_work/downloads/hybris-boot.img /mnt/sfos_work/output/
@@ -125,22 +189,29 @@ jobs:
           name: sailfishos-guacamole-${{ env.SFOS_RELEASE }}-SLOT_a
           path: /mnt/sfos_work/output/
           retention-days: 30
+          if-no-files-found: warn
 
       - name: Publish Logs & Flashable Output to Public Release (sfos-build-latest)
         if: always() && env.PUBLISH_RELEASE == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TARGET: ${{ github.event.repository.default_branch }}
         run: |
           TAG="sfos-build-latest"
-          FILES=()
+          files=()
           for f in /mnt/sfos_work/output/*; do
-            [ -f "$f" ] && FILES+=("$f")
+            if [ -f "$f" ] && [ -s "$f" ]; then files+=("$f"); fi
           done
-          [ "${#FILES[@]}" -eq 0 ] && exit 0
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${FILES[@]}" --clobber
-          else
-            gh release create "$TAG" "${FILES[@]}" \
+          [ "${#files[@]}" -eq 0 ] && exit 0
+
+          if ! gh release view --repo "$GITHUB_REPOSITORY" "$TAG" >/dev/null 2>&1; then
+            if gh release create --repo "$GITHUB_REPOSITORY" --target "$RELEASE_TARGET" \
               --title "Sailfish OS $SFOS_RELEASE for guacamole (Latest CI)" \
-              --notes "Automated Phase 5/6 build output & logs (supports pure-SSH trigger on branch build/sfos-image)."
+              --notes "Automated Phase 5/6 build output & logs (supports pure-SSH trigger on branch build/sfos-image)." \
+              -- "$TAG" "${files[@]}"; then
+              exit 0
+            fi
+            # A concurrent run may have created the release after the first lookup.
+            gh release view --repo "$GITHUB_REPOSITORY" "$TAG" >/dev/null
           fi
+          gh release upload --repo "$GITHUB_REPOSITORY" --clobber -- "$TAG" "${files[@]}"
