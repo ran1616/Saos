@@ -8,10 +8,14 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStart=/bin/sh -c '\
   sleep 2; \
-  if [ -f /vendor/lib/modules/qca_cld3_wlan.ko ]; then \
+  if [ -d /sys/class/net/wlan0 ]; then \
+    exit 0; \
+  elif [ -f /vendor/lib/modules/qca_cld3_wlan.ko ]; then \
     insmod /vendor/lib/modules/qca_cld3_wlan.ko || modprobe qca_cld3_wlan; \
   elif [ -e /sys/kernel/boot_wlan/boot_wlan ]; then \
     echo 1 > /sys/kernel/boot_wlan/boot_wlan; \
+  elif [ -e /dev/wlan ]; then \
+    echo ON > /dev/wlan; \
   fi'
 
 [Install]

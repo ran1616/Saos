@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 # =============================================================================
 # verify-guacamole-hardware.sh
 # OnePlus 7 Pro (guacamole) Sailfish OS Phase 7A/7B on-device hardware
@@ -9,9 +9,12 @@
 #         T7.5 pop-up camera motor + IIO free-fall, T7.6 tri-state slider +
 #         DT2W, T7.7 vibrator/sensorfw/GNSS/battery.
 #
+# 100% POSIX sh / busybox ash compatible (device /bin/bash is busybox ash):
+# no bash arrays, no ${var//a/b}, no $'\n', no [[ ]].
+#
 # Runs ON THE DEVICE over RNDIS/SSH (192.168.2.15):
 #   scp scripts/verify-guacamole-hardware.sh defaultuser@192.168.2.15:/tmp/
-#   ssh defaultuser@192.168.2.15 'devel-su bash /tmp/verify-guacamole-hardware.sh'
+#   ssh defaultuser@192.168.2.15 'devel-su /bin/sh /tmp/verify-guacamole-hardware.sh'
 #
 # Options:
 #   --json        machine-readable JSON on stdout (info messages on stderr)
@@ -27,6 +30,15 @@ set -u
 SCRIPT_NAME="verify-guacamole-hardware.sh"
 OPT_JSON=0
 OPT_TEST_MOTOR=0
+RES_FILE="/tmp/verify-hw-$$.tsv"
+PASS_N=0
+WARN_N=0
+FAIL_N=0
+
+cleanup() { rm -f "$RES_FILE"; }
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
 
 usage() {
     cat <<EOF
@@ -57,7 +69,7 @@ warn() { printf '[!] %s\n' "$*" >&2; }
 if [ "$(id -u)" -ne 0 ]; then
     if command -v devel-su >/dev/null 2>&1 && [ -f "$0" ]; then
         msg "not root - re-running via devel-su (password prompt may appear)"
-        if devel-su /bin/bash "$0" "$@"; then
+        if devel-su /bin/sh "$0" "$@"; then
             exit 0
         fi
         warn "devel-su run failed - continuing unprivileged (partial results)"
@@ -66,13 +78,18 @@ if [ "$(id -u)" -ne 0 ]; then
     fi
 fi
 
-# --- result store --------------------------------------------------------------
-RID=(); RSUB=(); RCHK=(); RST=(); RDET=(); RFIX=()
-PASS_N=0; WARN_N=0; FAIL_N=0
+# --- result store (TSV: id<TAB>subsys<TAB>check<TAB>status<TAB>detail<TAB>fix) --
+sanitize() { # strip tabs/newlines so fields never break the TSV
+    printf '%s' "$1" | tr '\t\r\n' '   '
+}
 
 record() { # <task-id> <subsystem> <check> <status> <detail> <fix-hint>
-    RID+=("$1"); RSUB+=("$2"); RCHK+=("$3"); RST+=("$4"); RDET+=("$5"); RFIX+=("$6")
-    case "$4" in
+    _rid=$(sanitize "$1"); _rsub=$(sanitize "$2"); _rchk=$(sanitize "$3")
+    _rst=$(sanitize "$4"); _rdet=$(sanitize "$5"); _rfix=$(sanitize "$6")
+    [ -n "$_rdet" ] || _rdet="-"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$_rid" "$_rsub" "$_rchk" "$_rst" "$_rdet" "$_rfix" >> "$RES_FILE"
+    case "$_rst" in
         PASS) PASS_N=$((PASS_N + 1)) ;;
         WARN) WARN_N=$((WARN_N + 1)) ;;
         *)     FAIL_N=$((FAIL_N + 1)) ;;
@@ -99,14 +116,8 @@ dmesg_grep() { # <pattern>
     dmesg 2>/dev/null | grep -iE "$1" 2>/dev/null
 }
 
-json_escape() {
-    local s="$1"
-    s="${s//\\/\\\\}"
-    s="${s//\"/\\\"}"
-    s="${s//$'\n'/; }"
-    s="${s//$'\r'/}"
-    s="${s//$'\t'/ }"
-    printf '%s' "$s"
+json_escape() { # fields are already tab/newline-free via sanitize()
+    printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
 }
 
 # pactl needs the user pulse socket even when run as root
@@ -124,7 +135,7 @@ ofono_modems() { # prints registered modem object paths, one per line
     if command -v dbus-send >/dev/null 2>&1; then
         dbus-send --system --print-reply --dest=org.ofono / \
             org.ofono.Manager.GetModems 2>/dev/null | \
-            grep -o '"\/ril_[0-9]*"' | tr -d '"' 
+            grep -o '"\/ril_[0-9]*"' | tr -d '"'
     elif [ -x /usr/lib64/ofono/test/list-modems ]; then
         /usr/lib64/ofono/test/list-modems 2>/dev/null | grep -o '/ril_[0-9]*'
     fi
@@ -137,16 +148,16 @@ mce_display_status() {
 }
 
 find_motor_dir() {
-    local d
-    for d in /sys/devices/platform/vendor/vendor:motor_pl /sys/class/motor; do
-        if [ -e "$d/direction" ] && [ -e "$d/enable" ]; then
-            printf '%s' "$d"; return 0
+    _d=""
+    for _d in /sys/devices/platform/vendor/vendor:motor_pl /sys/class/motor; do
+        if [ -e "$_d/direction" ] && [ -e "$_d/enable" ]; then
+            printf '%s' "$_d"; return 0
         fi
     done
-    for d in /sys/bus/platform/devices/*motor*; do
-        [ -e "$d" ] || continue
-        if [ -e "$d/direction" ] && [ -e "$d/enable" ]; then
-            printf '%s' "$d"; return 0
+    for _d in /sys/bus/platform/devices/*motor*; do
+        [ -e "$_d" ] || continue
+        if [ -e "$_d/direction" ] && [ -e "$_d/enable" ]; then
+            printf '%s' "$_d"; return 0
         fi
     done
     return 1
@@ -156,8 +167,7 @@ find_motor_dir() {
 # T7.1 - Display / Lipstick / HWC2 / 90Hz / 10-bit backlight / mce
 # =============================================================================
 verify_display() {
-    local bl=/sys/class/backlight/panel0-backlight
-    local max cur
+    bl=/sys/class/backlight/panel0-backlight
 
     # 1. backlight node + 10-bit max_brightness
     if [ -r "${bl}/max_brightness" ]; then
@@ -181,13 +191,17 @@ verify_display() {
     # 2. current brightness not zero (near-black screen)
     if [ -r "${bl}/brightness" ] && [ -n "${max:-}" ]; then
         cur="$(catf "${bl}/brightness" | tr -d '[:space:]')"
-        if [ "${cur:-0}" -gt 0 ] 2>/dev/null; then
+        if [ -n "$cur" ] && [ "$cur" -gt 0 ] 2>/dev/null; then
             record T7.1 display "current brightness level" PASS \
                     "brightness=${cur}/${max}" ""
-        else
+        elif [ -n "$cur" ]; then
             record T7.1 display "current brightness level" FAIL \
                     "brightness=${cur} - screen at minimum (near-black)" \
                     "echo 500 > ${bl}/brightness to recover, then fix mce mapping"
+        else
+            record T7.1 display "current brightness level" WARN \
+                    "brightness node present but empty" \
+                    "Re-read ${bl}/brightness after display init completes"
         fi
     else
         record T7.1 display "current brightness level" WARN \
@@ -196,7 +210,7 @@ verify_display() {
 
     # 3. mce service
     if unit_active mce; then
-        local ds; ds="$(mce_display_status)"
+        ds="$(mce_display_status)"
         record T7.1 display "mce service" PASS "active, display status: ${ds:-unknown}" ""
     else
         record T7.1 display "mce service" FAIL "mce not active" \
@@ -204,7 +218,7 @@ verify_display() {
     fi
 
     # 4. mce backlight config (top hidden cause of black screens)
-    local mceini=/etc/mce/90-guacamole-led.ini
+    mceini=/etc/mce/90-guacamole-led.ini
     if [ -r "$mceini" ] && grep -q 'panel0-backlight' "$mceini" 2>/dev/null; then
         record T7.1 display "mce backlight config (90-guacamole-led.ini)" PASS \
                 "BacklightDirectory points at panel0-backlight" ""
@@ -218,10 +232,14 @@ verify_display() {
     if [ -e /dev/dri/card0 ] && [ -e /dev/kgsl-3d0 ]; then
         record T7.1 display "HWC2 nodes (/dev/dri/card0, /dev/kgsl-3d0)" PASS "present" ""
     else
-        [ -e /dev/dri/card0 ] || record T7.1 display "HWC2 nodes (/dev/dri/card0, /dev/kgsl-3d0)" FAIL \
-            "/dev/dri/card0 missing" "Check msm_drm in dmesg and udev rule 999-droid-system.rules"
-        [ -e /dev/kgsl-3d0 ] || record T7.1 display "HWC2 nodes (/dev/dri/card0, /dev/kgsl-3d0)" FAIL \
-            "/dev/kgsl-3d0 missing" "Check kgsl driver in dmesg; verify udev 0666 rule"
+        if [ ! -e /dev/dri/card0 ]; then
+            record T7.1 display "HWC2 nodes (/dev/dri/card0, /dev/kgsl-3d0)" FAIL \
+                "/dev/dri/card0 missing" "Check msm_drm in dmesg and udev rule 999-droid-system.rules"
+        fi
+        if [ ! -e /dev/kgsl-3d0 ]; then
+            record T7.1 display "HWC2 nodes (/dev/dri/card0, /dev/kgsl-3d0)" FAIL \
+                "/dev/kgsl-3d0 missing" "Check kgsl driver in dmesg; verify udev 0666 rule"
+        fi
     fi
 
     # 6. Lipstick UI (user session)
@@ -233,7 +251,7 @@ verify_display() {
     fi
 
     # 7. panel mode / 90Hz
-    local modes=""
+    modes=""
     for m in /sys/class/drm/card0-DSI-1/modes \
              /sys/devices/platform/soc/ae00000.qcom,mdss_mdp/drm/card0/card0-DSI-1/modes; do
         if [ -r "$m" ]; then modes="$(catf "$m" | tr '\n' ' ')"; break; fi
@@ -259,7 +277,7 @@ verify_display() {
 # =============================================================================
 verify_modem() {
     # 1. Qualcomm QMI daemon chain
-    local missing=""
+    missing=""
     for p in qrtr-ns pd-mapper rmt_storage tftp_server per_mgr qcrild; do
         proc_grep "$p" || missing="${missing} ${p}"
     done
@@ -298,7 +316,7 @@ verify_modem() {
     fi
 
     # 4. dual-SIM modem registration
-    local modems; modems="$(ofono_modems)"
+    modems="$(ofono_modems)"
     if printf '%s\n' "$modems" | grep -q '^/ril_0$'; then
         record T7.2 modem "SIM slot 1 registered (/ril_0)" PASS "/ril_0 present" ""
     else
@@ -313,7 +331,7 @@ verify_modem() {
     fi
 
     # 5. dual-SIM ofono config files
-    local cfg_missing=""
+    cfg_missing=""
     for f in /etc/ofono/binder.conf \
              /etc/ofono/binder.d/dual-sim.conf \
              /etc/ofono/ril_subscription.d/dual-sim.conf; do
@@ -331,12 +349,14 @@ verify_modem() {
 # T7.3 - Wi-Fi (qca_cld3_wlan / wlan0) + Bluetooth (bluebinder)
 # =============================================================================
 verify_wifi_bt() {
-    # 1. wlan module source
-    local modsrc="none"
+    # 1. wlan module source (module / sysfs trigger / built-in driver)
+    modsrc="none"
     if [ -f /vendor/lib/modules/qca_cld3_wlan.ko ]; then
         modsrc="qca_cld3_wlan.ko"
     elif [ -e /sys/kernel/boot_wlan/boot_wlan ]; then
         modsrc="boot_wlan sysfs trigger"
+    elif [ -d /sys/module/wlan ] || [ -e /dev/wlan ]; then
+        modsrc="built-in qca_cld3_wlan driver"
     fi
     if [ "$modsrc" != "none" ]; then
         if unit_active wlan-module-load.service; then
@@ -349,8 +369,8 @@ verify_wifi_bt() {
         fi
     else
         record T7.3 wifi "Wi-Fi module source + wlan-module-load.service" FAIL \
-                "neither /vendor/lib/modules/qca_cld3_wlan.ko nor /sys/kernel/boot_wlan/boot_wlan found" \
-                "Kernel build must ship qca_cld3_wlan as module (docs/06 T7.3.1)"
+                "no qca_cld3_wlan.ko, no boot_wlan sysfs, no built-in wlan driver found" \
+                "Kernel must ship qca_cld3_wlan as module or built-in (docs/06 T7.3.1)"
     fi
 
     # 2. wlan0 interface
@@ -363,7 +383,7 @@ verify_wifi_bt() {
     fi
 
     # 3. wlan firmware errors in dmesg
-    local fwerr; fwerr="$(dmesg_grep 'wlan|cnss|qca' | grep -iE 'fail|error|timeout' | head -n 2)"
+    fwerr="$(dmesg_grep 'wlan|cnss|qca' | grep -iE 'fail|error|timeout' | head -n 2)"
     if [ -n "$fwerr" ]; then
         record T7.3 wifi "wlan firmware load (dmesg)" WARN "errors found: ${fwerr}" \
                 "Check cnss_daemon/pd-mapper are running before WLAN firmware verification times out"
@@ -404,7 +424,6 @@ verify_audio() {
         record T7.4 audio "pulseaudio droid sinks" FAIL "pactl not found" ""
         return
     fi
-    local cards sinks
     cards="$(pa_query list cards short)"
     sinks="$(pa_query list sinks short)"
     if printf '%s' "$cards" | grep -q 'droid_card.primary'; then
@@ -434,7 +453,7 @@ verify_popup_camera() {
     fi
 
     # 2. motor sysfs nodes
-    local mdir; mdir="$(find_motor_dir)" || mdir=""
+    mdir="$(find_motor_dir)" || mdir=""
     if [ -n "$mdir" ]; then
         record T7.5 popup-camera "motor sysfs (direction/enable)" PASS "found at ${mdir}" ""
     else
@@ -454,9 +473,9 @@ verify_popup_camera() {
     fi
 
     # 4. IIO accelerometer (free-fall watchdog source)
-    local iio=""
+    iio=""
     for d in /sys/bus/iio/devices/iio:device*; do
-        [ -e "$d/in_accel_x_raw" ] && [ -e "$d/in_accel_z_raw" ] && { iio="$d"; break; }
+        if [ -e "$d/in_accel_x_raw" ] && [ -e "$d/in_accel_z_raw" ]; then iio="$d"; break; fi
     done
     if [ -n "$iio" ]; then
         record T7.5 popup-camera "IIO accelerometer (free-fall guard)" PASS \
@@ -482,7 +501,7 @@ verify_popup_camera() {
 # T7.5 optional: --test-motor (ONLY write path, daemon-supervised)
 # =============================================================================
 run_motor_test() {
-    local cmdfile=/run/oneplus-popup-motor.cmd
+    cmdfile=/run/oneplus-popup-motor.cmd
     msg "--test-motor: exercising pop-up motor via ${cmdfile} (daemon-supervised)"
 
     if ! unit_active oneplus-popup-camera.service; then
@@ -491,16 +510,22 @@ run_motor_test() {
                 "Start the service first: systemctl start oneplus-popup-camera"
         return
     fi
-    local mdir; mdir="$(find_motor_dir)" || mdir=""
-    local pos_before="n/a" pos_up="n/a" pos_down="n/a"
-    [ -n "$mdir" ] && [ -r "${mdir}/position" ] && pos_before="$(catf "${mdir}/position" | tr -d '[:space:]')"
+    mdir="$(find_motor_dir)" || mdir=""
+    pos_before="n/a"; pos_up="n/a"; pos_down="n/a"
+    if [ -n "$mdir" ] && [ -r "${mdir}/position" ]; then
+        pos_before="$(catf "${mdir}/position" | tr -d '[:space:]')"
+    fi
 
     printf 'up\n' > "$cmdfile" 2>/dev/null || true
     sleep 2
-    [ -n "$mdir" ] && [ -r "${mdir}/position" ] && pos_up="$(catf "${mdir}/position" | tr -d '[:space:]')"
+    if [ -n "$mdir" ] && [ -r "${mdir}/position" ]; then
+        pos_up="$(catf "${mdir}/position" | tr -d '[:space:]')"
+    fi
     printf 'down\n' > "$cmdfile" 2>/dev/null || true
     sleep 2
-    [ -n "$mdir" ] && [ -r "${mdir}/position" ] && pos_down="$(catf "${mdir}/position" | tr -d '[:space:]')"
+    if [ -n "$mdir" ] && [ -r "${mdir}/position" ]; then
+        pos_down="$(catf "${mdir}/position" | tr -d '[:space:]')"
+    fi
 
     if [ "$pos_before" != "n/a" ] && [ "$pos_up" != "$pos_before" ] && [ "$pos_down" != "$pos_up" ]; then
         record T7.5 popup-camera "motor self-test (--test-motor)" PASS \
@@ -517,10 +542,10 @@ run_motor_test() {
 # =============================================================================
 verify_slider_dt2w() {
     # 1. tri-state key node
-    local snode=/sys/devices/virtual/switch/tri-state-key/state
+    snode=/sys/devices/virtual/switch/tri-state-key/state
     [ -r "$snode" ] || snode=/proc/tri-state-key/key_state
     if [ -r "$snode" ]; then
-        local sval; sval="$(catf "$snode" | tr -d '[:space:]')"
+        sval="$(catf "$snode" | tr -d '[:space:]')"
         case "$sval" in
             1|2|3) record T7.6 slider "tri-state-key state node" PASS \
                         "state=${sval} (1=silent 2=vibrate 3=ring)" "" ;;
@@ -548,7 +573,7 @@ verify_slider_dt2w() {
     fi
 
     # 3. DT2W control node
-    local dnode=/proc/touchpanel/double_tap_enable
+    dnode=/proc/touchpanel/double_tap_enable
     if [ -r "$dnode" ]; then
         record T7.6 dt2w "DT2W control node (/proc/touchpanel/double_tap_enable)" PASS \
                 "present, value=$(catf "$dnode" | tr -d '[:space:]')" ""
@@ -602,9 +627,9 @@ verify_misc() {
     fi
 
     # 4. GNSS
-    local gpsconf=""
+    gpsconf=""
     for g in /vendor/etc/gps.conf /system/etc/gps.conf /etc/gps.conf; do
-        [ -r "$g" ] && { gpsconf="$g"; break; }
+        if [ -r "$g" ]; then gpsconf="$g"; break; fi
     done
     if proc_grep 'vendor\.qti\.gnss' && [ -n "$gpsconf" ]; then
         record T7.7 gnss "GNSS HAL (vendor.qti.gnss) + gps.conf" PASS "service running, ${gpsconf}" ""
@@ -619,13 +644,11 @@ verify_misc() {
     fi
 
     # 5. battery / charge sysfs
-    local b=/sys/class/power_supply/battery
-    local cap st cur ok=0
+    b=/sys/class/power_supply/battery
     cap="$(catf "${b}/capacity" | tr -d '[:space:]')"
     st="$(catf "${b}/status" | tr -d '[:space:]')"
     cur="$(catf "${b}/current_now" | tr -d '[:space:]')"
-    [ -n "$cap" ] && [ -n "$st" ] && ok=1
-    if [ "$ok" -eq 1 ]; then
+    if [ -n "$cap" ] && [ -n "$st" ]; then
         record T7.7 battery "battery sysfs (capacity/status/current_now)" PASS \
                 "capacity=${cap}% status=${st} current_now=${cur}" ""
     else
@@ -639,48 +662,42 @@ verify_misc() {
 # Output
 # =============================================================================
 emit_table() {
-    local i n=${#RID[@]}
     printf '\n%-6s %-11s %-46s %-5s %s\n' "ID" "SUBSYS" "CHECK" "STATE" "DETAIL"
     printf '%s\n' "--------------------------------------------------------------------------------"
-    i=0
-    while [ "$i" -lt "$n" ]; do
-        printf '%-6s %-11s %-46s %-5s %s\n' \
-            "${RID[$i]}" "${RSUB[$i]}" "${RCHK[$i]}" "${RST[$i]}" "${RDET[$i]}"
-        i=$((i + 1))
-    done
+    while IFS='	' read -r rid rsub rchk rst rdet rfix; do
+        printf '%-6s %-11s %-46s %-5s %s\n' "$rid" "$rsub" "$rchk" "$rst" "$rdet"
+    done < "$RES_FILE"
     printf '%s\n' "--------------------------------------------------------------------------------"
     printf 'PASS: %d   WARN: %d   FAIL: %d\n' "$PASS_N" "$WARN_N" "$FAIL_N"
     if [ "$FAIL_N" -gt 0 ] || [ "$WARN_N" -gt 0 ]; then
         printf '\nRemediation hints (failed / warned checks only):\n'
-        i=0
-        while [ "$i" -lt "$n" ]; do
-            if { [ "${RST[$i]}" = "FAIL" ] || [ "${RST[$i]}" = "WARN" ]; } && [ -n "${RFIX[$i]}" ]; then
-                printf '  [%s/%s] %s\n    FIX: %s\n' \
-                    "${RID[$i]}" "${RSUB[$i]}" "${RCHK[$i]}" "${RFIX[$i]}"
+        while IFS='	' read -r rid rsub rchk rst rdet rfix; do
+            if { [ "$rst" = "FAIL" ] || [ "$rst" = "WARN" ]; } && [ -n "$rfix" ]; then
+                printf '  [%s/%s] %s\n    FIX: %s\n' "$rid" "$rsub" "$rchk" "$rfix"
             fi
-            i=$((i + 1))
-        done
+        done < "$RES_FILE"
     fi
 }
 
 emit_json() {
-    local i n=${#RID[@]}
+    total=$(wc -l < "$RES_FILE")
+    i=0
     printf '{\n'
     printf '  "device": "guacamole",\n'
     printf '  "timestamp": "%s",\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
     printf '  "results": [\n'
-    i=0
-    while [ "$i" -lt "$n" ]; do
-        printf '    {"id": "%s", "subsystem": "%s", "check": "%s", "status": "%s", "detail": "%s", "fix": "%s"}%s\n' \
-            "$(json_escape "${RID[$i]}")" \
-            "$(json_escape "${RSUB[$i]}")" \
-            "$(json_escape "${RCHK[$i]}")" \
-            "$(json_escape "${RST[$i]}")" \
-            "$(json_escape "${RDET[$i]}")" \
-            "$(json_escape "${RFIX[$i]}")" \
-            "$([ $((i + 1)) -lt "$n" ] && printf ',')"
+    while IFS='	' read -r rid rsub rchk rst rdet rfix; do
         i=$((i + 1))
-    done
+        if [ "$i" -lt "$total" ]; then _c=','; else _c=''; fi
+        printf '    {"id": "%s", "subsystem": "%s", "check": "%s", "status": "%s", "detail": "%s", "fix": "%s"}%s\n' \
+            "$(json_escape "$rid")" \
+            "$(json_escape "$rsub")" \
+            "$(json_escape "$rchk")" \
+            "$(json_escape "$rst")" \
+            "$(json_escape "$rdet")" \
+            "$(json_escape "$rfix")" \
+            "$_c"
+    done < "$RES_FILE"
     printf '  ],\n'
     printf '  "summary": {"pass": %d, "warn": %d, "fail": %d}\n' "$PASS_N" "$WARN_N" "$FAIL_N"
     printf '}\n'

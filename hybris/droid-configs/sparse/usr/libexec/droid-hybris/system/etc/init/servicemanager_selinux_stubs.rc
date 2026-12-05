@@ -1,0 +1,37 @@
+# Override Android 11 service managers to preload libselinux_stubs.so when
+# booting without kernel selinuxfs (CONFIG_SECURITY_SELINUX_BOOTPARAM_VALUE=0).
+# Note: minimedia and minisf remain in droid-hal-guacamole's servicemanager.rc.
+
+service servicemanager /system/bin/servicemanager
+    setenv LD_PRELOAD /usr/libexec/droid-hybris/system/lib64/libselinux_stubs.so
+    class core animation
+    user system
+    group system readproc
+    critical
+    onrestart restart healthd
+    writepid /dev/cpuset/system-background/tasks
+    shutdown critical
+    override
+
+service hwservicemanager /system/bin/hwservicemanager
+    setenv LD_PRELOAD /usr/libexec/droid-hybris/system/lib64/libselinux_stubs.so
+    user system
+    disabled
+    group system readproc
+    critical
+    onrestart setprop hwservicemanager.ready false
+    onrestart class_restart main
+    onrestart class_restart hal
+    onrestart class_restart early_hal
+    writepid /dev/cpuset/system-background/tasks
+    class animation
+    shutdown critical
+    override
+
+service vndservicemanager /vendor/bin/vndservicemanager /dev/vndbinder
+    setenv LD_PRELOAD /usr/libexec/droid-hybris/system/lib64/libselinux_stubs.so
+    class core
+    user system
+    group system readproc
+    shutdown critical
+    override

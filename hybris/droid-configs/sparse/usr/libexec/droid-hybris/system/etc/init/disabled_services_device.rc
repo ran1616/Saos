@@ -1,0 +1,43 @@
+# Device-specific disabled Android services for OnePlus 7 Pro (guacamole)
+# Loaded by droid-hal-init before /system/etc/init and /vendor/etc/init.
+
+service vendor.usb-hal-1-0 /vendor/bin/hw/android.hardware.usb@1.0-service_HYBRIS_DISABLED
+    user root
+    disabled
+
+service vendor.usb-hal-1-1 /vendor/bin/hw/android.hardware.usb@1.1-service_HYBRIS_DISABLED
+    user root
+    disabled
+
+service vendor.usbgadget-hal /vendor/bin/hw/android.hardware.usb.gadget-service.qti_HYBRIS_DISABLED
+    user root
+    disabled
+
+service usbd /system/bin/usbd_HYBRIS_DISABLED
+    user root
+    oneshot
+    disabled
+
+service adbd /apex/com.android.adbd/bin/adbd_HYBRIS_DISABLED
+    user root
+    disabled
+
+service vendor.dataqti /vendor/bin/qti_HYBRIS_DISABLED
+    user root
+    disabled
+
+service vendor.atrace-hal-1-0 /vendor/bin/hw/android.hardware.atrace@1.0-service_HYBRIS_DISABLED
+    user root
+    disabled
+
+service zygote /system/bin/app_process64_HYBRIS_DISABLED
+    class main
+    user root
+    disabled
+    override
+
+service zygote_secondary /system/bin/app_process32_HYBRIS_DISABLED
+    class main
+    user root
+    disabled
+    override

@@ -49,4 +49,10 @@
 %define android_config \
 #define MESA_EGL_NO_X11_HEADERS 1
 
+# Static A/B device: fstab entries without _a/_b fail under /dev/disk/by-partlabel/,
+# 4.14.190-perf uses legacy /dev/{binder,hwbinder,vndbinder} (no binderfs),
+# and /linkerconfig is prepared by droid-hal-early-init.sh.
+# Keep config.mount, metadata.mount, and mnt-vendor-persist.mount.
+%define makefstab_skip_entries / /system /system_root /vendor /vendor/firmware_mnt /vendor/dsp /vendor/bt_firmware /dev/binderfs /linkerconfig
+
 %include rpm/dhd/droid-hal-device.inc

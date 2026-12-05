@@ -228,6 +228,20 @@ jobs:
           find hybris/droid-configs/sparse/usr/bin hybris/droid-configs/sparse/usr/libexec \
             -type f -exec chmod +x {} \; 2>/dev/null || true
 
+          # Windows 开发主机的 git core.symlinks=false，工作树内不能创建 systemd
+          # .wants 符号链接；在 Linux runner 上补建（与 80-guacamole.preset 双保险，
+          # preset-all 在镜像构建时也会启用这些单元）。find 的 usr/bin 递归已覆盖
+          # sparse/usr/bin/droid 子目录，无需单独 chmod。
+          mkdir -p \
+            hybris/droid-configs/sparse/usr/lib/systemd/system/local-fs.target.wants \
+            hybris/droid-configs/sparse/usr/lib/systemd/system/multi-user.target.wants
+          ln -sf ../droid-mount-partitions.service \
+            hybris/droid-configs/sparse/usr/lib/systemd/system/local-fs.target.wants/droid-mount-partitions.service
+          ln -sf ../wlan-module-load.service \
+            hybris/droid-configs/sparse/usr/lib/systemd/system/multi-user.target.wants/wlan-module-load.service
+          ln -sf ../oneplus-popup-camera.service \
+            hybris/droid-configs/sparse/usr/lib/systemd/system/multi-user.target.wants/oneplus-popup-camera.service
+
       - name: Build RPMs & Rootfs inside Sailfish Platform SDK Docker (--privileged for mic)
         run: |
           set -eo pipefail

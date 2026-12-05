@@ -1,4 +1,7 @@
 #!/bin/sh
+# Slot-aware partition mounter for OnePlus 7 Pro (guacamole) Sailfish OS port.
+# Static A/B device: all flashable partitions carry _a/_b suffixes; the active
+# slot is taken from /proc/cmdline (fallback _a).
 set -e
 
 SLOT_SUFFIX=$(grep -o 'androidboot\.slot_suffix=_[ab]' /proc/cmdline | head -n1 | cut -d= -f2)
@@ -17,9 +20,31 @@ mount_if_needed() {
   fi
 }
 
-# 方案 A：物理静态 A/B 分区挂载（含 vendor、modem、dsp、bluetooth 与只读/安全上下文 persist）
+# Idempotent bind-mount: never double-binds (checked via /proc/mounts).
+bind_if_needed() {
+  SRC="$1"
+  DST="$2"
+  if [ -f "$SRC" ] && [ -e "$DST" ] && ! grep -qs " $DST " /proc/mounts; then
+    mount --bind "$SRC" "$DST"
+  fi
+}
+
+# Slot-aware physical partition mounts (system-as-root + vendor + firmware)
+mount_if_needed "${BY_NAME}/system${SLOT_SUFFIX}" "/system_root" "ro,barrier=1"
+if [ -d /system_root/system ] && ! mountpoint -q /system; then
+  mkdir -p /system
+  mount --bind /system_root/system /system
+fi
 mount_if_needed "${BY_NAME}/vendor${SLOT_SUFFIX}" "/vendor" "ro,barrier=1"
 mount_if_needed "${BY_NAME}/modem${SLOT_SUFFIX}" "/vendor/firmware_mnt" "ro,shortname=lower,uid=1000,gid=1000,dmask=227,fmask=337"
 mount_if_needed "${BY_NAME}/dsp${SLOT_SUFFIX}" "/vendor/dsp" "ro,nosuid,nodev,barrier=1"
 mount_if_needed "${BY_NAME}/bluetooth${SLOT_SUFFIX}" "/vendor/bt_firmware" "ro,shortname=lower,uid=1002,gid=3002,dmask=227,fmask=337"
 mount_if_needed "${BY_NAME}/persist" "/mnt/vendor/persist" "rw,nosuid,nodev,noatime,barrier=1"
+
+# Neutralize vendor USB init .rc files so usb-moded owns a600000.dwc3
+bind_if_needed \
+  "/usr/libexec/droid-hybris/vendor/etc/init/hw/init.qcom.usb.rc" \
+  "/vendor/etc/init/hw/init.qcom.usb.rc"
+bind_if_needed \
+  "/usr/libexec/droid-hybris/vendor/etc/init/android.hardware.usb@1.0-service.rc" \
+  "/vendor/etc/init/android.hardware.usb@1.0-service.rc"
