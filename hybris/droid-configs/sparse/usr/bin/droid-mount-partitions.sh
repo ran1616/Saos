@@ -8,8 +8,24 @@
 SLOT_SUFFIX=$(grep -o 'androidboot\.slot_suffix=_[ab]' /proc/cmdline | head -n1 | cut -d= -f2)
 [ -z "$SLOT_SUFFIX" ] && SLOT_SUFFIX="_a"
 
-BY_NAME="/dev/block/platform/soc/1d84000.ufshc/by-name"
-[ -d "$BY_NAME" ] || BY_NAME="/dev/block/bootdevice/by-name"
+# Settle pending udev events first so the platform by-name symlinks exist.
+udevadm settle --timeout=10 2>/dev/null || true
+
+# Wait up to 15s for the by-name directory and the system/vendor partition
+# nodes to appear (udev coldplug on first boot can be slow).
+_wait=0
+while [ "$_wait" -lt 15 ]; do
+  BY_NAME="/dev/block/platform/soc/1d84000.ufshc/by-name"
+  [ -d "$BY_NAME" ] || BY_NAME="/dev/block/bootdevice/by-name"
+  if [ -e "${BY_NAME}/system${SLOT_SUFFIX}" ] && [ -e "${BY_NAME}/vendor${SLOT_SUFFIX}" ]; then
+    break
+  fi
+  sleep 1
+  _wait=$((_wait + 1))
+done
+if [ ! -e "${BY_NAME}/system${SLOT_SUFFIX}" ] || [ ! -e "${BY_NAME}/vendor${SLOT_SUFFIX}" ]; then
+  echo "[warn] by-name partition nodes not ready after ${_wait}s: ${BY_NAME} (mounting anyway)" >&2
+fi
 
 mount_if_needed() {
   SRC="$1"
@@ -49,5 +65,11 @@ bind_if_needed \
 bind_if_needed \
   "/usr/libexec/droid-hybris/vendor/etc/init/android.hardware.usb@1.0-service.rc" \
   "/vendor/etc/init/android.hardware.usb@1.0-service.rc"
+
+# Neutralize the OEM debug init .rc (EDL/900E CrashDump triggers) with the
+# comment-only stub.
+bind_if_needed \
+  "/usr/libexec/droid-hybris/vendor/etc/init/hw/init.oem.debug.rc" \
+  "/vendor/etc/init/hw/init.oem.debug.rc"
 
 exit 0

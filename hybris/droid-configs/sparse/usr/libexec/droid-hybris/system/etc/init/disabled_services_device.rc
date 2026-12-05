@@ -76,3 +76,31 @@ service dashd /vendor/bin/dashd
     class core
     group root system
     override
+
+service boringssl_self_test32 /system/bin/boringssl_self_test32_HYBRIS_DISABLED
+    user root
+    oneshot
+    disabled
+    override
+
+service boringssl_self_test64 /system/bin/boringssl_self_test64_HYBRIS_DISABLED
+    user root
+    oneshot
+    disabled
+    override
+
+service service_wifi_txEnable /vendor/bin/wifi_txEnable_HYBRIS_DISABLED
+    user root
+    oneshot
+    disabled
+    override
+
+service vendor.mdm_helper /vendor/bin/mdm_helper_HYBRIS_DISABLED
+    user root
+    disabled
+    override
+
+service vendor-factory-hal-1-0 /vendor/bin/hw/vendor.qti.hardware.factory@1.0-service_HYBRIS_DISABLED
+    user root
+    disabled
+    override

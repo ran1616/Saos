@@ -1,0 +1,17 @@
+# init.oem.debug.rc - neutralized stub (Sailfish OS / droid-hybris, guacamole).
+#
+# The stock OnePlus 7 Pro vendor file /vendor/etc/init/hw/init.oem.debug.rc
+# registers OEM debug triggers that force the device into EDL (Emergency
+# Download Mode) or QDSS/900E CrashDump on boot failures, e.g.:
+#
+#   write /sys/module/msm_poweroff/parameters/download_mode 1
+#   write /proc/restart_level_all 0
+#
+# On a Sailfish OS port those debug traps are harmful: an early userspace
+# hiccup (a failed mount, a crashing vendor HAL) would be escalated into a
+# spurious EDL/900E CrashDump boot loop instead of a recoverable reboot.
+#
+# This comment-only stub is bind-mounted over /vendor/etc/init/hw/init.oem.debug.rc
+# by droid-mount-partitions.sh and droid-hal-early-init.sh, so Android init
+# imports this file instead of the stock one and the OEM debug triggers
+# never run. No services, no actions, no writes - intentionally empty.

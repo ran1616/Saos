@@ -224,9 +224,11 @@ jobs:
             git clone --depth=1 https://github.com/mer-hybris/droid-hal-version.git hybris/droid-hal-version-guacamole/droid-hal-version
           fi
 
-          # 确保 sparse 脚本具备可执行位
-          find hybris/droid-configs/sparse/usr/bin hybris/droid-configs/sparse/usr/libexec \
-            -type f -exec chmod +x {} \; 2>/dev/null || true
+          # Ensure sparse scripts/helpers are 0755 while Android init *.rc files stay 0644
+          # (Android init rejects executable/group-writable/world-writable .rc files).
+          find hybris/droid-configs/sparse/usr/bin -type f -exec chmod 0755 {} \; 2>/dev/null || true
+          find hybris/droid-configs/sparse/usr/libexec -maxdepth 1 -type f -exec chmod 0755 {} \; 2>/dev/null || true
+          find hybris/droid-configs/sparse/usr/libexec/droid-hybris -type f -name '*.rc' -exec chmod 0644 {} \; 2>/dev/null || true
 
           # Windows 开发主机的 git core.symlinks=false，工作树内不能创建 systemd
           # .wants 符号链接；在 Linux runner 上补建（与 80-guacamole.preset 双保险，

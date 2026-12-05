@@ -33,3 +33,9 @@ service vndservicemanager /vendor/bin/vndservicemanager /dev/vndbinder
     group system readproc
     shutdown critical
     override
+
+on early-init
+    exec - root root -- /bin/sh /usr/bin/droid/droid-hal-linkerconfig.sh
+
+on post-fs-data
+    exec - root root -- /bin/sh /usr/bin/droid/droid-hal-linkerconfig.sh
