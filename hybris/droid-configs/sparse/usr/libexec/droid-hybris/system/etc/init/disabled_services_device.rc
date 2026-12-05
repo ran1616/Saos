@@ -41,3 +41,38 @@ service zygote_secondary /system/bin/app_process32_HYBRIS_DISABLED
     user root
     disabled
     override
+
+service bpfloader /system/bin/bpfloader_HYBRIS_DISABLED
+    user root
+    oneshot
+    disabled
+    override
+
+service boringssl_self_test32_vendor /vendor/bin/boringssl_self_test32_HYBRIS_DISABLED
+    user root
+    oneshot
+    disabled
+    override
+
+service boringssl_self_test64_vendor /vendor/bin/boringssl_self_test64_HYBRIS_DISABLED
+    user root
+    oneshot
+    disabled
+    override
+
+service boringssl_self_test_apex32 /apex/com.android.conscrypt/bin/boringssl_self_test32_HYBRIS_DISABLED
+    user root
+    oneshot
+    disabled
+    override
+
+service boringssl_self_test_apex64 /apex/com.android.conscrypt/bin/boringssl_self_test64_HYBRIS_DISABLED
+    user root
+    oneshot
+    disabled
+    override
+
+service dashd /vendor/bin/dashd
+    class core
+    group root system
+    override

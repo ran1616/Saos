@@ -2,7 +2,8 @@
 # Slot-aware partition mounter for OnePlus 7 Pro (guacamole) Sailfish OS port.
 # Static A/B device: all flashable partitions carry _a/_b suffixes; the active
 # slot is taken from /proc/cmdline (fallback _a).
-set -e
+# NOTE: no `set -e` on purpose — a failing secondary mount must never abort
+# local-fs.target; failures are logged as [warn] and the script still exits 0.
 
 SLOT_SUFFIX=$(grep -o 'androidboot\.slot_suffix=_[ab]' /proc/cmdline | head -n1 | cut -d= -f2)
 [ -z "$SLOT_SUFFIX" ] && SLOT_SUFFIX="_a"
@@ -16,7 +17,7 @@ mount_if_needed() {
   OPTS="$3"
   if [ -e "$SRC" ] && ! mountpoint -q "$DST"; then
     mkdir -p "$DST"
-    mount -o "$OPTS" "$SRC" "$DST"
+    mount -o "$OPTS" "$SRC" "$DST" || echo "[warn] mount failed: $SRC -> $DST" >&2
   fi
 }
 
@@ -25,7 +26,7 @@ bind_if_needed() {
   SRC="$1"
   DST="$2"
   if [ -f "$SRC" ] && [ -e "$DST" ] && ! grep -qs " $DST " /proc/mounts; then
-    mount --bind "$SRC" "$DST"
+    mount --bind "$SRC" "$DST" || echo "[warn] bind mount failed: $SRC -> $DST" >&2
   fi
 }
 
@@ -48,3 +49,5 @@ bind_if_needed \
 bind_if_needed \
   "/usr/libexec/droid-hybris/vendor/etc/init/android.hardware.usb@1.0-service.rc" \
   "/vendor/etc/init/android.hardware.usb@1.0-service.rc"
+
+exit 0

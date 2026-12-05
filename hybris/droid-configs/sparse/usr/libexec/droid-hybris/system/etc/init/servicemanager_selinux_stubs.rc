@@ -7,7 +7,6 @@ service servicemanager /system/bin/servicemanager
     class core animation
     user system
     group system readproc
-    critical
     onrestart restart healthd
     writepid /dev/cpuset/system-background/tasks
     shutdown critical
@@ -18,7 +17,6 @@ service hwservicemanager /system/bin/hwservicemanager
     user system
     disabled
     group system readproc
-    critical
     onrestart setprop hwservicemanager.ready false
     onrestart class_restart main
     onrestart class_restart hal

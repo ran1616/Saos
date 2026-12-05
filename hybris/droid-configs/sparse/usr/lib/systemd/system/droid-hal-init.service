@@ -1,0 +1,22 @@
+[Unit]
+Description=droid-hal-init
+Wants=systemd-udev-settle.service droid-mount-partitions.service
+After=local-fs.target droid-mount-partitions.service usb-moded.service systemd-udev-settle.service systemd-tmpfiles-setup.service
+Before=graphical.target bluetooth.service ofono.service sensorfwd.service
+DefaultDependencies=no
+Conflicts=shutdown.target
+
+[Service]
+Type=notify
+NotifyAccess=all
+CapabilityBoundingSet=~CAP_SYS_BOOT
+ExecStartPre=-/bin/sh /usr/bin/droid/droid-hal-early-init.sh
+ExecStart=/bin/sh /usr/bin/droid/droid-hal-startup.sh
+ExecStop=/bin/sh /usr/bin/droid/droid-hal-shutdown.sh
+Restart=always
+TimeoutStartSec=90
+StartLimitInterval=300
+StartLimitBurst=2
+
+[Install]
+WantedBy=graphical.target
