@@ -544,10 +544,15 @@ verify_popup_camera() {
                 "Check guacamole motor driver in dmesg | grep -iE 'motor|hall'; kernel must export direction+enable"
     fi
 
-    # 3. motor position feedback (hall sensor)
+    # 3. motor position feedback (hall sensor; "0" = raised/up, "1" = retracted/down)
     if [ -n "$mdir" ] && [ -r "${mdir}/position" ]; then
-        record T7.5 popup-camera "motor position feedback (hall)" PASS \
-                "position=$(catf "${mdir}/position" | tr -d '[:space:]')" ""
+        _pos="$(catf "${mdir}/position" | tr -d '[:space:]')"
+        case "$_pos" in
+            0) _posdesc="position=0 (raised/up)" ;;
+            1) _posdesc="position=1 (retracted/down)" ;;
+            *) _posdesc="position=${_pos} (unknown)" ;;
+        esac
+        record T7.5 popup-camera "motor position feedback (hall)" PASS "$_posdesc" ""
     else
         record T7.5 popup-camera "motor position feedback (hall)" WARN \
                 "no readable position node under ${mdir:-<missing>}" \
@@ -576,6 +581,14 @@ verify_popup_camera() {
         record T7.5 popup-camera "gst-droid droidcamsrc element" WARN \
                 "gst-inspect-1.0 droidcamsrc not usable" \
                 "Install/verify droidmedia + gst-droid; test: gst-launch-1.0 droidcamsrc camera-device=0 ! fakesink"
+    fi
+
+    # 6. minimediaservice daemon (camera service; needs the [hybris] linker namespace)
+    if proc_grep '/minimediaservice|bin/minimediaservice'; then
+        record T7.5 camera "minimediaservice daemon" PASS "running" ""
+    else
+        record T7.5 camera "minimediaservice daemon" FAIL "not running" \
+                "droid-hal-linkerconfig.sh must map minimediaservice into the [hybris] namespace (hybris libs first, /system/lib second); otherwise it loads the stock /system/lib/libcameraservice.so and SIGSEGV-loops"
     fi
 }
 
