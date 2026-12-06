@@ -288,16 +288,16 @@ verify_display() {
     fi
 
     # 8. 90Hz active config selector service
-    if unit_active oneplus-display-90hz; then
+    if user_unit_active oneplus-display-90hz.service; then
         record T7.1 display "oneplus-display-90hz.service" PASS "active" ""
-    elif [ -e /usr/lib/systemd/system/oneplus-display-90hz.service ]; then
+    elif [ -e /usr/lib/systemd/user/oneplus-display-90hz.service ]; then
         record T7.1 display "oneplus-display-90hz.service" WARN \
-                "installed but not active" \
-                "systemctl status oneplus-display-90hz; journalctl -u oneplus-display-90hz -b"
+                "installed but not active (expected pre-wizard or before post-user-session.target)" \
+                "systemctl --user status oneplus-display-90hz.service; journalctl --user -u oneplus-display-90hz.service -b"
     else
         record T7.1 display "oneplus-display-90hz.service" FAIL \
                 "service not installed" \
-                "Install sparse/usr/lib/systemd/system/oneplus-display-90hz.service from droid-configs"
+                "Install sparse/usr/lib/systemd/user/oneplus-display-90hz.service from droid-configs"
     fi
 
     # 9. dynamic fps node (vendor display config runtime state)

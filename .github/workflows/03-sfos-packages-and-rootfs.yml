@@ -237,7 +237,6 @@ jobs:
           mkdir -p \
             hybris/droid-configs/sparse/usr/lib/systemd/system/local-fs.target.wants \
             hybris/droid-configs/sparse/usr/lib/systemd/system/multi-user.target.wants \
-            hybris/droid-configs/sparse/usr/lib/systemd/system/graphical.target.wants \
             hybris/droid-configs/sparse/usr/lib/systemd/user/post-user-session.target.wants
           ln -sf ../droid-mount-partitions.service \
             hybris/droid-configs/sparse/usr/lib/systemd/system/local-fs.target.wants/droid-mount-partitions.service
@@ -246,7 +245,7 @@ jobs:
           ln -sf ../oneplus-popup-camera.service \
             hybris/droid-configs/sparse/usr/lib/systemd/system/multi-user.target.wants/oneplus-popup-camera.service
           ln -sf ../oneplus-display-90hz.service \
-            hybris/droid-configs/sparse/usr/lib/systemd/system/graphical.target.wants/oneplus-display-90hz.service
+            hybris/droid-configs/sparse/usr/lib/systemd/user/post-user-session.target.wants/oneplus-display-90hz.service
           ln -sf ../oneplus-tristate-slider.service \
             hybris/droid-configs/sparse/usr/lib/systemd/user/post-user-session.target.wants/oneplus-tristate-slider.service
 
