@@ -3,13 +3,13 @@ name: "03 - Sailfish OS RPMs & Flashable Rootfs (Daily Loop)"
 on:
   push:
     branches:
-      - "build/sfos-image"
+      - "build/sfos-5.2"
   workflow_dispatch:
     inputs:
       sfos_release:
         description: "Sailfish OS target release tag on coderus/sailfishos-platform-sdk (e.g. 4.6.0.13 or 5.0.0.43)"
         required: true
-        default: "4.6.0.13"
+        default: "5.2.0.15"
       hal_release_tag:
         description: "GitHub Release tag containing guacamole-hybris-hal-base.tar.zst"
         required: true
@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     env:
-      SFOS_RELEASE: ${{ inputs.sfos_release || '4.6.0.13' }}
+      SFOS_RELEASE: ${{ inputs.sfos_release || '5.2.0.15' }}
       HAL_RELEASE_TAG: ${{ inputs.hal_release_tag || 'hal-base-hybris-18.1' }}
       PUBLISH_RELEASE: ${{ (github.event_name == 'push' || inputs.publish_release) && 'true' || 'false' }}
 
@@ -189,22 +189,9 @@ jobs:
 
           # 自动拉取三大 mer-hybris 打包骨架子模块
           [ -d rpm/dhd ] || git clone --depth=1 https://github.com/mer-hybris/droid-hal-device.git rpm/dhd
-          # Run #11 教训：droid-hal-configs master 已面向 Sailfish 5.0，将
-          # droid-configs.inc 中 pulseaudio 依赖提升至 >= 15.0，而 Sailfish
-          # 4.6.0.13 仓库只有 PulseAudio 14.2，--version 阶段 zypper 直接报
-          # "nothing provides pulseaudio >= 15.0"。锁定该 bump 之前的最后
-          # 一个 commit d160990e06975e26aa581da3ce5744722e2f97c3（仅要求
-          # pulseaudio >= 11.1+git4）：--filter=blob:none --no-checkout 克隆
-          # 后显式 checkout（已存在 .git 时同样 re-checkout 保证幂等），并
-          # 断言 droid-configs.inc 不含 "pulseaudio >= 15"（含则 FATAL）。
           if [ -d hybris/droid-configs ] && [ ! -d hybris/droid-configs/droid-configs-device/.git ]; then
             rm -rf hybris/droid-configs/droid-configs-device
-            git clone --filter=blob:none --no-checkout https://github.com/mer-hybris/droid-hal-configs.git hybris/droid-configs/droid-configs-device
-          fi
-          git -C hybris/droid-configs/droid-configs-device checkout d160990e06975e26aa581da3ce5744722e2f97c3
-          if grep -q "pulseaudio >= 15" hybris/droid-configs/droid-configs-device/droid-configs.inc; then
-            echo "FATAL: pinned droid-hal-configs d160990e droid-configs.inc still requires pulseaudio >= 15 (Sailfish 5.0 bump leaked in; Sailfish 4.6.0.13 ships PulseAudio 14.2)" >&2
-            exit 1
+            git clone --depth=1 https://github.com/mer-hybris/droid-hal-configs.git hybris/droid-configs/droid-configs-device
           fi
           # Run #13 教训：上游 mer-hybris/droid-hal-configs 的
           # droid-configs-device/sparse/etc/ofono/binder.conf 同样提供
@@ -487,13 +474,13 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
-      - name: Publish Logs & Flashable Output to Public Release (sfos-build-latest)
+      - name: Publish Logs & Flashable Output to Public Release (sfos-5.2-latest, branch build/sfos-5.2)
         if: always() && env.PUBLISH_RELEASE == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TARGET: ${{ github.event.repository.default_branch }}
+          RELEASE_TARGET: ${{ github.ref_name }}
         run: |
-          TAG="sfos-build-latest"
+          TAG="sfos-5.2-latest"
           files=()
           for f in /mnt/sfos_work/output/*; do
             if [ -f "$f" ] && [ -s "$f" ]; then files+=("$f"); fi
@@ -503,7 +490,7 @@ jobs:
           if ! gh release view --repo "$GITHUB_REPOSITORY" "$TAG" >/dev/null 2>&1; then
             if gh release create --repo "$GITHUB_REPOSITORY" --target "$RELEASE_TARGET" \
               --title "Sailfish OS $SFOS_RELEASE for guacamole (Latest CI)" \
-              --notes "Automated Phase 5/6 build output & logs (supports pure-SSH trigger on branch build/sfos-image)." \
+              --notes "Automated Phase 5/6 build output & logs for sfos-5.2-latest (supports pure-SSH trigger on branch build/sfos-5.2)." \
               -- "$TAG" "${files[@]}"; then
               exit 0
             fi
