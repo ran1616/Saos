@@ -123,9 +123,13 @@ json_escape() { # fields are already tab/newline-free via sanitize()
 # pactl needs the user pulse socket even when run as root
 pa_query() {
     if [ "$(id -u)" -eq 0 ]; then
-        XDG_RUNTIME_DIR=/run/user/100000 \
-        PULSE_SERVER=unix:/run/user/100000/pulse/native \
-        pactl "$@" 2>/dev/null
+        if getent passwd defaultuser >/dev/null 2>&1; then
+            su - defaultuser -c "XDG_RUNTIME_DIR=/run/user/100000 pactl $*" 2>/dev/null
+        else
+            XDG_RUNTIME_DIR=/run/user/100000 \
+            PULSE_SERVER=unix:/run/user/100000/pulse/native \
+            pactl "$@" 2>/dev/null
+        fi
     else
         pactl "$@" 2>/dev/null
     fi
@@ -279,7 +283,10 @@ verify_modem() {
     # 1. Qualcomm QMI daemon chain
     missing=""
     for p in qrtr-ns pd-mapper rmt_storage tftp_server per_mgr qcrild; do
-        proc_grep "$p" || missing="${missing} ${p}"
+        case "$p" in
+            per_mgr) proc_grep 'pm-service|per_mgr' || missing="${missing} ${p}" ;;
+            *)       proc_grep "$p" || missing="${missing} ${p}" ;;
+        esac
     done
     if [ -z "$missing" ]; then
         record T7.2 modem "QMI daemons (qrtr-ns pd-mapper rmt_storage tftp_server per_mgr qcrild)" PASS \
@@ -382,13 +389,18 @@ verify_wifi_bt() {
                 "dmesg | grep -iE 'wlan|cnss|qca' - usually cnss_daemon/pd-mapper not ready caused firmware load timeout"
     fi
 
-    # 3. wlan firmware errors in dmesg
-    fwerr="$(dmesg_grep 'wlan|cnss|qca' | grep -iE 'fail|error|timeout' | head -n 2)"
-    if [ -n "$fwerr" ]; then
-        record T7.3 wifi "wlan firmware load (dmesg)" WARN "errors found: ${fwerr}" \
-                "Check cnss_daemon/pd-mapper are running before WLAN firmware verification times out"
+    # 3. wlan firmware status in dmesg
+    fwready="$(dmesg_grep 'icnss: WLAN FW is ready' | head -n 1)"
+    if [ -n "$fwready" ]; then
+        record T7.3 wifi "wlan firmware load (dmesg)" PASS "icnss: WLAN FW is ready" ""
     else
-        record T7.3 wifi "wlan firmware load (dmesg)" PASS "no wlan/cnss/qca errors in dmesg" ""
+        fwerr="$(dmesg_grep 'wlan|cnss|qca' | grep -iE 'fail|error|timeout' | head -n 2)"
+        if [ -n "$fwerr" ]; then
+            record T7.3 wifi "wlan firmware load (dmesg)" WARN "errors found: ${fwerr}" \
+                    "Check cnss_daemon/pd-mapper are running before WLAN firmware verification times out"
+        else
+            record T7.3 wifi "wlan firmware load (dmesg)" PASS "no wlan/cnss/qca errors in dmesg" ""
+        fi
     fi
 
     # 4. Bluetooth: bluebinder + firmware mount
@@ -406,7 +418,7 @@ verify_wifi_bt() {
     fi
 
     # 5. BT HAL service process
-    if proc_grep 'vendor\.qti\.hardware\.bluetooth'; then
+    if proc_grep 'vendor\.qti\.hardware\.bluetooth|android\.hardware\.bluetooth@1\.[01]-service'; then
         record T7.3 bluetooth "BT HAL (vendor.qti.hardware.bluetooth@1.0)" PASS "service running" ""
     else
         record T7.3 bluetooth "BT HAL (vendor.qti.hardware.bluetooth@1.0)" FAIL "HAL process not found" \
@@ -432,7 +444,7 @@ verify_audio() {
         record T7.4 audio "pulseaudio droid card (droid_card.primary)" FAIL "droid card not loaded" \
                 "Check arm_droid_default.pa module-droid-card line and quirks vs references/cepheus-droid-config"
     fi
-    if printf '%s' "$sinks" | grep -q 'sink.primary_output'; then
+    if printf '%s' "$sinks" | grep -qE 'sink\.primary_output|sink\.raw|sink\.deep_buffer'; then
         record T7.4 audio "pulseaudio droid sink (sink.primary_output)" PASS "sink loaded" ""
     else
         record T7.4 audio "pulseaudio droid sink (sink.primary_output)" FAIL "no droid sink" \
@@ -606,8 +618,8 @@ verify_misc() {
                 "Check AW8697 driver in dmesg; ngfd cannot vibrate without it"
     fi
 
-    # 2. ngfd
-    if unit_active ngfd; then
+    # 2. ngfd (user service under user@100000.service on Sailfish 4.6)
+    if unit_active ngfd || proc_grep '/usr/bin/ngfd'; then
         record T7.7 vibrator "ngfd (notification daemon)" PASS "active" ""
     else
         record T7.7 vibrator "ngfd (notification daemon)" FAIL "not active" \

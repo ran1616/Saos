@@ -1,26 +1,33 @@
 [Unit]
-Description=Load Qualcomm qca_cld3_wlan module after QMI pd-mapper is ready
+Description=Initialize Qualcomm qca_cld3_wlan interface after cnss-daemon and icnss FW ready
 After=droid-hal-init.service droid-mount-partitions.service
-Before=network.target connman.service wpa_supplicant.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+TimeoutStartSec=90
 ExecStart=/bin/sh -c '\
-  sleep 2; \
-  if [ -d /sys/class/net/wlan0 ]; then \
-    exit 0; \
-  elif [ -d /sys/module/wlan ]; then \
-    [ -w /sys/module/wlan/parameters/con_mode ] && echo 0 > /sys/module/wlan/parameters/con_mode || true; \
-    [ -w /sys/kernel/boot_wlan/boot_wlan ] && echo 1 > /sys/kernel/boot_wlan/boot_wlan || true; \
-    exit 0; \
-  elif [ -f /vendor/lib/modules/qca_cld3_wlan.ko ]; then \
-    insmod /vendor/lib/modules/qca_cld3_wlan.ko || modprobe qca_cld3_wlan; \
-  elif [ -e /sys/kernel/boot_wlan/boot_wlan ]; then \
-    echo 1 > /sys/kernel/boot_wlan/boot_wlan; \
-  elif [ -e /dev/wlan ]; then \
-    echo ON > /dev/wlan; \
-  fi'
+  i=0; \
+  while [ "$i" -lt 30 ]; do \
+    if [ -d /sys/class/net/wlan0 ]; then \
+      exit 0; \
+    fi; \
+    if [ -c /dev/wlan ]; then \
+      if dmesg 2>/dev/null | grep -q "WLAN FW is ready" || [ "$i" -ge 8 ]; then \
+        printf "ON\n" > /dev/wlan 2>/dev/null || true; \
+        [ -d /sys/class/net/wlan0 ] && exit 0; \
+      fi; \
+    elif [ -e /sys/kernel/boot_wlan/boot_wlan ]; then \
+      echo 1 > /sys/kernel/boot_wlan/boot_wlan 2>/dev/null || true; \
+      [ -d /sys/class/net/wlan0 ] && exit 0; \
+    elif [ ! -d /sys/module/wlan ] && [ -f /vendor/lib/modules/qca_cld3_wlan.ko ]; then \
+      insmod /vendor/lib/modules/qca_cld3_wlan.ko 2>/dev/null || modprobe qca_cld3_wlan 2>/dev/null || true; \
+      [ -d /sys/class/net/wlan0 ] && exit 0; \
+    fi; \
+    sleep 2; \
+    i=$((i + 1)); \
+  done; \
+  [ -d /sys/class/net/wlan0 ]'
 
 [Install]
 WantedBy=multi-user.target
