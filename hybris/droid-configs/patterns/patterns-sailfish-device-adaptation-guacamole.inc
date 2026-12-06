@@ -39,6 +39,7 @@ Requires: qt5-qtmultimedia-plugin-mediaservice-gstmediacapture
 
 # Connectivity & telephony (dual-SIM binder)
 Requires: ofono-binder-plugin
+Requires: dummy_netd
 Requires: jolla-settings-networking-multisim
 Requires: bluebinder
 Requires: geoclue-provider-hybris-binder

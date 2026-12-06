@@ -367,6 +367,14 @@ verify_modem() {
                 "systemctl status ofono; OFONO_RIL_TRACE=1 /usr/sbin/ofonod -n -d for foreground debug"
     fi
 
+    # 3b. dummy_netd service (INetd@1.1 stub for Qualcomm netmgrd/DSI)
+    if unit_active dummy_netd; then
+        record T7.2 modem "dummy_netd service (INetd@1.1)" PASS "active" ""
+    else
+        record T7.2 modem "dummy_netd service (INetd@1.1)" FAIL "not active" \
+                "Install dummy_netd in patterns-sailfish-device-adaptation-guacamole.inc; systemctl status dummy_netd"
+    fi
+
     # 4. dual-SIM modem registration
     modems="$(ofono_modems)"
     if printf '%s\n' "$modems" | grep -q '^/ril_0$'; then
