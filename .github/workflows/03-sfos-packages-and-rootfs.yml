@@ -236,13 +236,19 @@ jobs:
           # sparse/usr/bin/droid 子目录，无需单独 chmod。
           mkdir -p \
             hybris/droid-configs/sparse/usr/lib/systemd/system/local-fs.target.wants \
-            hybris/droid-configs/sparse/usr/lib/systemd/system/multi-user.target.wants
+            hybris/droid-configs/sparse/usr/lib/systemd/system/multi-user.target.wants \
+            hybris/droid-configs/sparse/usr/lib/systemd/system/graphical.target.wants \
+            hybris/droid-configs/sparse/usr/lib/systemd/user/post-user-session.target.wants
           ln -sf ../droid-mount-partitions.service \
             hybris/droid-configs/sparse/usr/lib/systemd/system/local-fs.target.wants/droid-mount-partitions.service
           ln -sf ../wlan-module-load.service \
             hybris/droid-configs/sparse/usr/lib/systemd/system/multi-user.target.wants/wlan-module-load.service
           ln -sf ../oneplus-popup-camera.service \
             hybris/droid-configs/sparse/usr/lib/systemd/system/multi-user.target.wants/oneplus-popup-camera.service
+          ln -sf ../oneplus-display-90hz.service \
+            hybris/droid-configs/sparse/usr/lib/systemd/system/graphical.target.wants/oneplus-display-90hz.service
+          ln -sf ../oneplus-tristate-slider.service \
+            hybris/droid-configs/sparse/usr/lib/systemd/user/post-user-session.target.wants/oneplus-tristate-slider.service
 
       - name: Build RPMs & Rootfs inside Sailfish Platform SDK Docker (--privileged for mic)
         run: |

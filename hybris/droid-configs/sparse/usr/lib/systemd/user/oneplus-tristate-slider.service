@@ -1,6 +1,6 @@
 [Unit]
 Description=OnePlus 7 Pro Tri-State Alert Slider Profile Bridge
-After=lipstick.service
+After=lipstick.service profiled.service
 
 [Service]
 Type=simple
@@ -9,4 +9,4 @@ RestartSec=2
 ExecStart=/usr/bin/oneplus-tristate-slider.sh
 
 [Install]
-WantedBy=default.target
+WantedBy=post-user-session.target

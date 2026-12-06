@@ -104,6 +104,17 @@ unit_active() { # <unit>
     systemctl is-active --quiet "$1" 2>/dev/null
 }
 
+user_unit_active() { # <unit> (defaultuser user manager, XDG_RUNTIME_DIR=/run/user/100000)
+    command -v systemctl >/dev/null 2>&1 || return 1
+    command -v su >/dev/null 2>&1 || return 1
+    if [ "$(id -u)" -eq 0 ] && getent passwd defaultuser >/dev/null 2>&1; then
+        su - defaultuser -c "XDG_RUNTIME_DIR=/run/user/100000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/100000/dbus/user_bus_socket systemctl --user is-active --quiet '$1'" >/dev/null 2>&1
+    else
+        XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
+            systemctl --user is-active --quiet "$1" 2>/dev/null
+    fi
+}
+
 proc_grep() { # <pattern>
     ps aux 2>/dev/null | grep -E "$1" | grep -v grep >/dev/null 2>&1
 }
@@ -274,6 +285,39 @@ verify_display() {
                 "could not read DRM modes (dmesg needs root?)" \
                 "Try: cat /sys/class/drm/card0-DSI-1/modes as root"
     fi
+
+    # 8. 90Hz active config selector service
+    if unit_active oneplus-display-90hz; then
+        record T7.1 display "oneplus-display-90hz.service" PASS "active" ""
+    elif [ -e /usr/lib/systemd/system/oneplus-display-90hz.service ]; then
+        record T7.1 display "oneplus-display-90hz.service" WARN \
+                "installed but not active" \
+                "systemctl status oneplus-display-90hz; journalctl -u oneplus-display-90hz -b"
+    else
+        record T7.1 display "oneplus-display-90hz.service" FAIL \
+                "service not installed" \
+                "Install sparse/usr/lib/systemd/system/oneplus-display-90hz.service from droid-configs"
+    fi
+
+    # 9. dynamic fps node (vendor display config runtime state)
+    fps=/sys/class/drm/card0-DSI-1/dynamic_fps
+    if [ -r "$fps" ]; then
+        fpsval="$(catf "$fps" | tr -d '[:space:]')"
+        case "$fpsval" in
+            90) record T7.1 display "dynamic_fps node (90Hz active)" PASS \
+                        "dynamic_fps=90" "" ;;
+            "") record T7.1 display "dynamic_fps node (90Hz active)" WARN \
+                        "dynamic_fps present but empty" \
+                        "Re-read after display init completes" ;;
+            *) record T7.1 display "dynamic_fps node (90Hz active)" WARN \
+                        "dynamic_fps=${fpsval} (expected 90)" \
+                        "Run /usr/bin/oneplus-set-90hz.py manually and check its output" ;;
+        esac
+    else
+        record T7.1 display "dynamic_fps node (90Hz active)" WARN \
+                "${fps} not present/readable" \
+                "Kernel may not expose dynamic_fps; rely on oneplus-display-90hz.service result instead"
+    fi
 }
 
 # =============================================================================
@@ -349,6 +393,32 @@ verify_modem() {
     else
         record T7.2 modem "ofono dual-SIM config files" FAIL "missing:${cfg_missing}" \
                 "Install sparse/etc/ofono/* from droid-configs (docs/06 T7.2.2)"
+    fi
+
+    # 6. SIM presence via SimManager.GetProperties (Present property)
+    sim_present=""
+    sim_probed=""
+    for m in /ril_0 /ril_1; do
+        props="$(dbus-send --system --print-reply --dest=org.ofono "$m" \
+            org.ofono.SimManager.GetProperties 2>/dev/null)"
+        if [ -n "$props" ]; then
+            sim_probed="${sim_probed} ${m}"
+            if printf '%s' "$props" | grep -A1 '"Present"' | grep -q 'boolean true'; then
+                sim_present="${sim_present} ${m}"
+            fi
+        fi
+    done
+    if [ -n "$sim_present" ]; then
+        record T7.2 modem "SIM present (SimManager.Present)" PASS \
+                "SIM detected in:${sim_present}" ""
+    elif [ -n "$sim_probed" ]; then
+        record T7.2 modem "SIM present (SimManager.Present)" WARN \
+                "no SIM detected in:${sim_probed} (not inserted or not ready)" \
+                "Insert a SIM and re-run; if SIM never becomes Present check qcrild/ofono logs"
+    else
+        record T7.2 modem "SIM present (SimManager.Present)" WARN \
+                "SimManager.GetProperties not reachable on /ril_0 /ril_1" \
+                "Modems must register first; check ofono service and qcrild"
     fi
 }
 
@@ -553,27 +623,36 @@ run_motor_test() {
 # T7.6 - Tri-state slider + DT2W
 # =============================================================================
 verify_slider_dt2w() {
-    # 1. tri-state key node
-    snode=/sys/devices/virtual/switch/tri-state-key/state
-    [ -r "$snode" ] || snode=/proc/tri-state-key/key_state
-    if [ -r "$snode" ]; then
-        sval="$(catf "$snode" | tr -d '[:space:]')"
-        case "$sval" in
-            1|2|3) record T7.6 slider "tri-state-key state node" PASS \
-                        "state=${sval} (1=silent 2=vibrate 3=ring)" "" ;;
-            *) record T7.6 slider "tri-state-key state node" WARN \
-                        "state=${sval:-empty} (expected 1/2/3)" \
-                        "Slide the alert slider while re-running to recalibrate SILENT/VIBRATE/RING values" ;;
-        esac
+    # 1. tri-state key node (extcon preferred, legacy switch/proc fallback)
+    snode=""
+    for e in /sys/devices/platform/soc/soc:tri_state_key/extcon/extcon*; do
+        if [ -e "$e/state" ]; then snode="$e/state"; break; fi
+    done
+    if [ -z "$snode" ]; then
+        for e in /sys/class/extcon/extcon*; do
+            [ -e "$e/name" ] || continue
+            if [ "$(catf "$e/name" | tr -d '[:space:]')" = "soc:tri_state_key" ] && [ -e "$e/state" ]; then
+                snode="$e/state"; break
+            fi
+        done
+    fi
+    if [ -n "$snode" ]; then
+        record T7.6 slider "tri-state-key node (extcon)" PASS "found at ${snode}" ""
+    elif [ -r /sys/devices/virtual/switch/tri-state-key/state ] || [ -r /proc/tri-state-key/key_state ]; then
+        record T7.6 slider "tri-state-key node (extcon)" WARN \
+                "extcon node absent, legacy switch/proc node present" \
+                "Kernel extcon driver preferred; bridge falls back to the legacy state node"
     else
-        record T7.6 slider "tri-state-key state node" FAIL \
-                "neither /sys/.../tri-state-key/state nor /proc/tri-state-key/key_state readable" \
-                "Check tri-state-key input driver in dmesg and udev tag in 999-droid-system.rules"
+        record T7.6 slider "tri-state-key node (extcon)" FAIL \
+                "no extcon or legacy tri-state-key node readable" \
+                "Check tri_state_key extcon driver in dmesg and udev tag in 999-droid-system.rules"
     fi
 
-    # 2. slider bridge service running
-    if pgrep -f oneplus-tristate-slider.sh >/dev/null 2>&1; then
+    # 2. slider bridge service running (process or defaultuser user unit)
+    if pgrep -f oneplus-tristate-slider >/dev/null 2>&1; then
         record T7.6 slider "oneplus-tristate-slider bridge running" PASS "process alive" ""
+    elif user_unit_active oneplus-tristate-slider.service; then
+        record T7.6 slider "oneplus-tristate-slider bridge running" PASS "user unit active (defaultuser)" ""
     elif [ -x /usr/bin/oneplus-tristate-slider.sh ]; then
         record T7.6 slider "oneplus-tristate-slider bridge running" WARN \
                 "script installed but not running" \

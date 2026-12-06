@@ -1,0 +1,13 @@
+[Unit]
+Description=OnePlus 7 Pro 90Hz Display Active Config Selector
+After=droid-hal-init.service
+Before=start-user-session.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/oneplus-set-90hz.py
+TimeoutStartSec=25
+
+[Install]
+WantedBy=graphical.target
