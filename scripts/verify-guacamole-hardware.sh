@@ -234,12 +234,13 @@ verify_display() {
 
     # 4. mce backlight config (top hidden cause of black screens)
     mceini=/etc/mce/90-guacamole-led.ini
-    if [ -r "$mceini" ] && grep -q 'panel0-backlight' "$mceini" 2>/dev/null; then
+    if [ -r "$mceini" ] && grep -q '^\[Display\]' "$mceini" 2>/dev/null \
+            && grep -q 'BrightnessPath=.*panel0-backlight/brightness' "$mceini" 2>/dev/null; then
         record T7.1 display "mce backlight config (90-guacamole-led.ini)" PASS \
-                "BacklightDirectory points at panel0-backlight" ""
+                "[Display] BrightnessPath maps panel0-backlight/brightness" ""
     else
         record T7.1 display "mce backlight config (90-guacamole-led.ini)" FAIL \
-                "missing or not mapping panel0-backlight" \
+                "missing [Display] section or BrightnessPath not mapping panel0-backlight" \
                 "Install sparse/etc/mce/90-guacamole-led.ini from droid-configs"
     fi
 
