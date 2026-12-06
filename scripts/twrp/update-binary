@@ -1,0 +1,198 @@
+#!/sbin/sh
+# TWRP flashable installer: Sailfish OS 5.2.0.15 for guacamole (OnePlus 7 Pro).
+# Strict POSIX sh - must run under TWRP BusyBox/Toybox ash. Zero bashisms.
+# Deploys the Sailfish rootfs to /data/.stowaways/sailfishos and (unless the
+# ZIP filename contains _NOBOOT) flashes hybris-boot.img to boot_a.
+# Redline partitions are NEVER touched.
+
+OUTFD="$2"
+ZIPFILE="$3"
+
+# ui_print: speak the TWRP ui_print protocol over /proc/self/fd/$OUTFD
+# ("ui_print <msg>" followed by a blank "ui_print" line). When that FD is
+# not open (dry checks on a desktop shell) fall back to echoing the message
+# to stdout and stderr instead.
+ui_print() {
+    _msg="$1"
+    _sent=0
+    if [ -n "$OUTFD" ] && [ -e "/proc/self/fd/$OUTFD" ]; then
+        if echo "ui_print $_msg" > "/proc/self/fd/$OUTFD" 2>/dev/null; then
+            echo "ui_print" > "/proc/self/fd/$OUTFD" 2>/dev/null
+            _sent=1
+        fi
+    fi
+    if [ "$_sent" -eq 0 ]; then
+        echo "$_msg"
+        echo "$_msg" >&2 2>/dev/null
+    fi
+}
+
+# abort: clean up any staged boot image, then exit 1.
+abort() {
+    ui_print " "
+    ui_print "$1"
+    ui_print " "
+    rm -f /tmp/hybris-boot.img 2>/dev/null
+    ui_print "Installation aborted!"
+    exit 1
+}
+
+[ -n "$ZIPFILE" ] || abort "FATAL: installer was not given the ZIP path (expected as argv3)."
+
+ui_print " "
+ui_print "================================================"
+ui_print " Sailfish OS 5.2.0.15 for guacamole (OP7 Pro)"
+ui_print "================================================"
+ui_print " "
+
+# ---- 1. Device guard ------------------------------------------------
+DEV_DEVICE="$(getprop ro.product.device 2>/dev/null)"
+DEV_PRODUCT="$(getprop ro.build.product 2>/dev/null)"
+DEV_NAME="$(getprop ro.product.name 2>/dev/null)"
+DEV_PROJECT="$(getprop ro.boot.project_name 2>/dev/null)"
+ui_print "Detected: device='$DEV_DEVICE' build='$DEV_PRODUCT' name='$DEV_NAME' project='$DEV_PROJECT'"
+
+for _p in "$DEV_DEVICE" "$DEV_PRODUCT" "$DEV_NAME" "$DEV_PROJECT"; do
+    case "$_p" in
+        guacamoleb|guacamoles|hotdog*)
+            abort "FATAL: wrong device! '$_p' is a guacamoleb/guacamoles/hotdog variant. This ROM is for guacamole (OnePlus 7 Pro) ONLY."
+            ;;
+    esac
+done
+
+MATCH=0
+for _p in "$DEV_DEVICE" "$DEV_PRODUCT" "$DEV_NAME" "$DEV_PROJECT"; do
+    case "$_p" in
+        guacamole|OnePlus7Pro*|GM1910|GM1911|GM1913|GM1917|18821) MATCH=1 ;;
+    esac
+done
+[ "$MATCH" -eq 1 ] || abort "FATAL: this device ('$DEV_DEVICE'/'$DEV_NAME') is not a guacamole (OnePlus 7 Pro / GM1910/GM1911/GM1913/GM1917/18821). Refusing to install."
+
+# ---- 2. Slot & filename safety guard --------------------------------
+ZIPNAME="$(basename "$ZIPFILE")"
+ui_print "ZIP: $ZIPNAME"
+
+SKIP_BOOT=""
+case "$ZIPNAME" in
+    *_NOBOOT*)
+        SKIP_BOOT=1
+        ui_print "Rootfs-only install (_NOBOOT): boot_a will NOT be touched."
+        ;;
+    *_SLOT_a*)
+        SKIP_BOOT=0
+        ui_print "SLOT_a install: boot_a will be flashed with hybris-boot.img."
+        ;;
+    *)
+        ui_print "FATAL: ZIP name must contain '_SLOT_a' (or '_NOBOOT' for rootfs-only)."
+        abort "Refusing to flash from: '$ZIPNAME'."
+        ;;
+esac
+
+# ---- 3. Unencrypted /data check -------------------------------------
+if ! grep -q ' /data ' /proc/mounts; then
+    ui_print "/data is not mounted, trying to mount it..."
+    mount /data 2>/dev/null
+fi
+if ! grep -q ' /data ' /proc/mounts; then
+    ui_print "In TWRP: Wipe -> Format Data -> type yes, then reboot Recovery or mount /data and flash again!"
+    ui_print "请先在 TWRP 中执行 Wipe -> Format Data -> 输入 yes 清除 FBE 加密后再刷入!"
+    abort "FATAL: /data is not mounted."
+fi
+
+DATA_SRC="$(awk '$2=="/data"{print $1; exit}' /proc/mounts)"
+ui_print "/data source: $DATA_SRC"
+case "$DATA_SRC" in
+    /dev/block/dm-*|/dev/mapper/*)
+        ui_print "In TWRP: Wipe -> Format Data -> type yes, then reboot Recovery or mount /data and flash again!"
+        ui_print "请先在 TWRP 中执行 Wipe -> Format Data -> 输入 yes 清除 FBE 加密后再刷入!"
+        abort "FATAL: /data is FBE-encrypted (mounted from $DATA_SRC)."
+        ;;
+esac
+
+# ---- 4. Rootfs deployment to /data/.stowaways/sailfishos ------------
+ROOTFS_DIR="/data/.stowaways/sailfishos"
+ui_print "Removing old rootfs at $ROOTFS_DIR ..."
+rm -rf "$ROOTFS_DIR"
+mkdir -p "$ROOTFS_DIR" || abort "FATAL: cannot create $ROOTFS_DIR."
+
+ui_print "Extracting sailfishos.tar.gz to $ROOTFS_DIR (this takes a while)..."
+# NOTE: twrp-3.6.2_11-0-guacamole only ships gzip/zcat + toybox tar.
+# NEVER use bzip2 here - it is NOT available in this recovery!
+if command -v gzip >/dev/null 2>&1; then
+    unzip -p "$ZIPFILE" "sailfishos.tar.gz" | gzip -dc | tar --numeric-owner -xf - -C "$ROOTFS_DIR" \
+        || abort "FATAL: failed to extract sailfishos.tar.gz from the ZIP."
+else
+    unzip -p "$ZIPFILE" "sailfishos.tar.gz" | zcat | tar --numeric-owner -xf - -C "$ROOTFS_DIR" \
+        || abort "FATAL: failed to extract sailfishos.tar.gz from the ZIP."
+fi
+
+# Hard verification: the rootfs must really be there.
+[ -e "$ROOTFS_DIR/sbin/init" ] || abort "FATAL: $ROOTFS_DIR/sbin/init is missing - rootfs extraction failed."
+[ -f "$ROOTFS_DIR/etc/os-release" ] || abort "FATAL: $ROOTFS_DIR/etc/os-release is missing - rootfs extraction failed."
+ui_print "Rootfs verified: sbin/init + etc/os-release present."
+
+# ---- 5. Redline-protected boot_a flash (SKIP_BOOT=0 only) -----------
+if [ "$SKIP_BOOT" -eq 0 ]; then
+    ui_print " "
+    ui_print "REDLINE GUARD: the following critical partitions"
+    ui_print "are NEVER touched by this installer:"
+    ui_print "  xbl xbl_config abl tz hyp modem modemst1 modemst2"
+    ui_print "  fsg persist param op2 vbmeta"
+    ui_print "Only boot_a will be flashed."
+
+    ui_print "Staging hybris-boot.img to /tmp ..."
+    unzip -p "$ZIPFILE" "hybris-boot.img" > /tmp/hybris-boot.img \
+        || abort "FATAL: failed to extract hybris-boot.img from the ZIP."
+
+    MAGIC="$(dd if=/tmp/hybris-boot.img bs=8 count=1 2>/dev/null)"
+    [ "$MAGIC" = "ANDROID!" ] || abort "FATAL: hybris-boot.img magic is not 'ANDROID!' (got '$MAGIC')."
+
+    BOOT_DEV=""
+    if [ -b /dev/block/bootdevice/by-name/boot_a ]; then
+        BOOT_DEV="/dev/block/bootdevice/by-name/boot_a"
+    elif [ -b /dev/block/platform/soc/1d84000.ufshc/by-name/boot_a ]; then
+        BOOT_DEV="/dev/block/platform/soc/1d84000.ufshc/by-name/boot_a"
+    fi
+    [ -n "$BOOT_DEV" ] || abort "FATAL: boot_a block device not found under /dev/block/."
+    [ -b "$BOOT_DEV" ] || abort "FATAL: $BOOT_DEV is not a block device."
+
+    BOOT_REAL="$(realpath "$BOOT_DEV" 2>/dev/null)"
+    [ -n "$BOOT_REAL" ] || BOOT_REAL="$(readlink -f "$BOOT_DEV" 2>/dev/null)"
+    [ -n "$BOOT_REAL" ] || BOOT_REAL="$BOOT_DEV"
+    BOOT_BASE="$(basename "$BOOT_REAL")"
+    ui_print "boot_a resolves to: $BOOT_REAL"
+    case "$BOOT_BASE" in
+        xbl|xbl_config|abl|tz|hyp|modem|modemst1|modemst2|fsg|persist|param|op2|vbmeta)
+            abort "FATAL: resolved boot device '$BOOT_REAL' matches redline partition '$BOOT_BASE'. Refusing to flash."
+            ;;
+    esac
+
+    ui_print "Flashing boot_a (bs=4096) ..."
+    if dd if=/tmp/hybris-boot.img of="$BOOT_DEV" bs=4096 && sync; then
+        ui_print "boot_a flashed and synced OK."
+    else
+        abort "FATAL: dd to $BOOT_DEV failed."
+    fi
+    rm -f /tmp/hybris-boot.img
+fi
+
+# ---- 6. Final summary -----------------------------------------------
+ui_print " "
+ui_print "================================================"
+ui_print " Sailfish OS 5.2.0.15 installed:"
+ui_print "   + Waydroid (anbox binder udev rule)"
+ui_print "   + 90Hz display enablement"
+ui_print "   + 4G LTE mobile data"
+ui_print "   + ngfd vibration fix"
+ui_print "================================================"
+ui_print " "
+ui_print "IMPORTANT: vbmeta_a must have AVB verification"
+ui_print "disabled before booting boot_a, e.g.:"
+ui_print "  fastboot --disable-verity --disable-verification \\"
+ui_print "    flash vbmeta_a vbmeta.img"
+ui_print "(skip this if you already did it earlier)"
+ui_print " "
+ui_print "Installation complete! Reboot to Sailfish OS."
+ui_print " "
+
+exit 0

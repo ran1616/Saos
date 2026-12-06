@@ -1,0 +1,4 @@
+# OnePlus 7 Pro (guacamole) Waydroid isolated Binder device permissions
+KERNEL=="anbox-binder", MODE="0666", OWNER="root", GROUP="root"
+KERNEL=="anbox-hwbinder", MODE="0666", OWNER="root", GROUP="root"
+KERNEL=="anbox-vndbinder", MODE="0666", OWNER="root", GROUP="root"

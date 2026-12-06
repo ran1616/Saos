@@ -465,6 +465,116 @@ jobs:
             exit "$docker_status"
           fi
 
+      - name: Package TWRP-Flashable ROM ZIP (SLOT_a)
+        run: |
+          set -euo pipefail
+
+          ROOTFS_TARBZ2="/mnt/sfos_work/output/sfe-guacamole-${SFOS_RELEASE}.tar.bz2"
+          BOOT_IMG="/mnt/sfos_work/output/hybris-boot.img"
+          STAGE="/mnt/sfos_work/twrp_stage"
+          ROM_ZIP="/mnt/sfos_work/output/sailfishos-${SFOS_RELEASE}-guacamole-waydroid-twrp_SLOT_a.zip"
+
+          # 1) Build outputs must exist
+          [ -f "$ROOTFS_TARBZ2" ] || { echo "::error::missing rootfs archive $ROOTFS_TARBZ2"; exit 1; }
+          [ -f "$BOOT_IMG" ] || { echo "::error::missing boot image $BOOT_IMG"; exit 1; }
+
+          # 2) hybris-boot.img must carry the Android boot magic
+          BOOT_MAGIC="$(head -c 8 "$BOOT_IMG")"
+          if [ "$BOOT_MAGIC" != "ANDROID!" ]; then
+            echo "::error::hybris-boot.img magic is '$BOOT_MAGIC', expected 'ANDROID!'"
+            exit 1
+          fi
+
+          # 3) Clean staging directory
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+
+          # 4) Lossless stream conversion tar.bz2 -> tar.gz (pigz when available)
+          if command -v pigz >/dev/null 2>&1; then
+            bzip2 -dc "$ROOTFS_TARBZ2" | pigz -6 > "$STAGE/sailfishos.tar.gz"
+          else
+            bzip2 -dc "$ROOTFS_TARBZ2" | gzip -6 > "$STAGE/sailfishos.tar.gz"
+          fi
+
+          # 5) SHA256 hashes + ROM_INFO.txt
+          ROOTFS_TGZ_SHA256="$(sha256sum "$STAGE/sailfishos.tar.gz" | awk '{print $1}')"
+          BOOT_IMG_SHA256="$(sha256sum "$BOOT_IMG" | awk '{print $1}')"
+          BUILD_TIME_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          {
+            echo "RELEASE=${SFOS_RELEASE}"
+            echo "DEVICE=guacamole"
+            echo "COMMIT=${{ github.sha }}"
+            echo "BUILD_TIME_UTC=${BUILD_TIME_UTC}"
+            echo "ROOTFS_TGZ_SHA256=${ROOTFS_TGZ_SHA256}"
+            echo "BOOT_IMG_SHA256=${BOOT_IMG_SHA256}"
+            echo ""
+            echo "Usage notes:"
+            echo "- Flash this ZIP in TWRP 3.6.2+ on guacamole (OnePlus 7 Pro) only."
+            echo "- /data must be unencrypted (Wipe -> Format Data first if FBE is on)."
+            echo "- Installs the Sailfish rootfs to /data/.stowaways/sailfishos and"
+            echo "  flashes hybris-boot.img to boot_a (_NOBOOT zips skip the boot flash)."
+            echo "- Redline partitions (xbl xbl_config abl tz hyp modem modemst1 modemst2"
+            echo "  fsg persist param op2 vbmeta) are never touched."
+            echo "- vbmeta_a must have AVB verification disabled before first boot:"
+            echo "  fastboot --disable-verity --disable-verification flash vbmeta_a vbmeta.img"
+          } > "$STAGE/ROM_INFO.txt"
+
+          # 6) update-binary / updater-script must exist and contain no CR
+          for f in "$GITHUB_WORKSPACE/scripts/twrp/update-binary" "$GITHUB_WORKSPACE/scripts/twrp/updater-script"; do
+            [ -f "$f" ] || { echo "::error::missing $f"; exit 1; }
+            if grep -q "$(printf '\r')" "$f"; then
+              echo "::error::$f contains CR bytes (must be LF only)"
+              exit 1
+            fi
+          done
+
+          # 7) Build the ZIP with Python 3 stdlib zipfile (explicit ZipInfo
+          #    permissions; DEFLATED for small text files, STORED for the big
+          #    pre-compressed/binary payloads; Zip64 allowed)
+          python3 - "$STAGE" "$BOOT_IMG" "$ROM_ZIP" "$GITHUB_WORKSPACE" <<'PYEOF'
+          import os
+          import shutil
+          import sys
+          import zipfile
+
+          stage, boot_img, rom_zip, workspace = sys.argv[1:5]
+
+          entries = [
+              # (zip name, source path, unix mode, compression)
+              ("META-INF/com/google/android/update-binary",
+               os.path.join(workspace, "scripts/twrp/update-binary"),
+               0o100755, zipfile.ZIP_DEFLATED),
+              ("META-INF/com/google/android/updater-script",
+               os.path.join(workspace, "scripts/twrp/updater-script"),
+               0o100644, zipfile.ZIP_DEFLATED),
+              ("sailfishos.tar.gz",
+               os.path.join(stage, "sailfishos.tar.gz"),
+               0o100644, zipfile.ZIP_STORED),
+              ("hybris-boot.img",
+               boot_img,
+               0o100644, zipfile.ZIP_STORED),
+              ("ROM_INFO.txt",
+               os.path.join(stage, "ROM_INFO.txt"),
+               0o100644, zipfile.ZIP_DEFLATED),
+          ]
+
+          with zipfile.ZipFile(rom_zip, "w", allowZip64=True) as zf:
+              for name, src, mode, comp in entries:
+                  zi = zipfile.ZipInfo(name)
+                  zi.external_attr = mode << 16
+                  zi.compress_type = comp
+                  with open(src, "rb") as fsrc, zf.open(zi, "w") as fdst:
+                      shutil.copyfileobj(fsrc, fdst, 1024 * 1024)
+          print("Packaged", rom_zip)
+          PYEOF
+
+          # 8) Verify the ZIP has zero corrupt entries, print listing, clean up
+          python3 -m zipfile -t "$ROM_ZIP"
+          ls -lh "$ROM_ZIP"
+          python3 -m zipfile -l "$ROM_ZIP"
+          rm -rf "$STAGE"
+          echo "TWRP ROM ZIP ready: $ROM_ZIP"
+
       - name: Upload Flashable Image & Logs as Artifacts
         if: always()
         uses: actions/upload-artifact@v4
