@@ -1,0 +1,7 @@
+# Override /lib/udev/rules.d/60-block.rules to exclude loop* from
+# OPTIONS+="watch" so systemd-udevd does not open Android 11 APEX loop
+# devices during apexd LOOP_SET_BLOCK_SIZE(4096).
+ACTION=="add", SUBSYSTEM=="module", KERNEL=="block", ATTR{parameters/events_dfl_poll_msecs}=="0", \
+  ATTR{parameters/events_dfl_poll_msecs}="2000"
+ACTION=="change", SUBSYSTEM=="scsi", ENV{DEVTYPE}=="scsi_device", TEST=="block", ATTR{block/*/uevent}="change"
+ACTION!="remove", SUBSYSTEM=="block", KERNEL=="nvme*|sd*|vd*|xvd*|pmem*|mmcblk*", OPTIONS+="watch"

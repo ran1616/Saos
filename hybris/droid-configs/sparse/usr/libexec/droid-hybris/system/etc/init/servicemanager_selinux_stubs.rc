@@ -34,8 +34,17 @@ service vndservicemanager /vendor/bin/vndservicemanager /dev/vndbinder
     shutdown critical
     override
 
+service keystore /system/bin/keystore /data/misc/keystore
+    setenv LD_PRELOAD /usr/libexec/droid-hybris/system/lib64/libselinux_stubs.so
+    class main
+    user keystore
+    group keystore drmrpc readproc log
+    writepid /dev/cpuset/foreground/tasks
+    override
+
 on early-init
     exec - root root -- /bin/sh /usr/bin/droid/droid-hal-linkerconfig.sh
 
 on post-fs-data
     exec - root root -- /bin/sh /usr/bin/droid/droid-hal-linkerconfig.sh
+    restart vndservicemanager
